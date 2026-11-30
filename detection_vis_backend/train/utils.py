@@ -46,6 +46,20 @@ def FFTRadNet_collate(batch):
         return {key: rd, 'encoded_label': encoded_label, 'box_label': box_label}
 
 
+def TFFTRadNet_collate(batch):
+    # T-FFTRadNet's samples carry one input ('RD', 'ADC' or 'RAD', after the input mode), the
+    # encoded detection map and the point labels; RADIal adds the freespace map, RADDet the
+    # class map.
+    key = next(k for k in ('RD', 'ADC', 'RAD') if k in batch[0])
+    out = {key: torch.stack([torch.as_tensor(item[key]) for item in batch], 0),
+           'encoded_label': torch.stack([torch.as_tensor(item['encoded_label']) for item in batch], 0),
+           'box_label': [torch.from_numpy(np.asarray(item['box_label'])) for item in batch]}
+    for extra in ('seg_label', 'class_map'):
+        if extra in batch[0]:
+            out[extra] = torch.stack([torch.as_tensor(item[extra]) for item in batch], 0)
+    return out
+
+
 def DAROD_collate(batch):
     # raw labels from CARRADA dataset: 1,2,3
     # raw labels from RADDet dataset: 1,2,3,4,5,6
@@ -260,6 +274,25 @@ def process_predictions_FFT(batch_predictions, confidence_threshold=0.1, nms_thr
                                                final_box_predictions))
 
     return final_point_cloud_predictions
+
+
+def raddet_detections(points, threshold=0.2, nms_threshold=0.3):
+    """Decoded RADDet points [R, A, confidence, class] -> the ones process_predictions_FFT
+    keeps (confidence above threshold, then NMS on their 4 x 1.8 m boxes), still as
+    [R, A, confidence, class] rows, so they can be drawn with their class."""
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 4)
+    points = points[points[:, 2] > threshold]
+    points = points[np.argsort(points[:, 2])[::-1]]
+    boxes = np.asarray(RA_to_cartesian_box(points)).reshape(-1, 8)
+    # perform_nms's loop: each surviving box removes the later ones overlapping it.
+    i = 0
+    while i < len(points) - 1:
+        ious = np.zeros(len(points))
+        ious[i + 1:] = bbox_iou(boxes[i], boxes[i + 1:])
+        keep = ious < nms_threshold
+        points, boxes = points[keep], boxes[keep]
+        i += 1
+    return points
 
 
 def pol2cart_ramap(rho, phi):

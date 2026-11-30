@@ -303,3 +303,198 @@ class TransRADOnRADDet(SampleAdapter):
         cube = np.transpose(cube, (2, 0, 1))
         return {"RAD": cube, "label": label, "boxes": boxes,
                 "image_path": self.parser.get_image(index)}
+
+
+# ---------------------------------------------------------------------------------------
+# T-FFTRadNet on RADDet (the reference repo (jgiroux8/T_FFTRadNet 68bc041), RADDet/dataset/).
+# The model detects points, not boxes: each box becomes its centre's range, angle and class.
+
+# The reference code encodes class names with sklearn's LabelEncoder, which sorts them.
+RADDET_CLASSES = ["bicycle", "bus", "car", "motorcycle", "person", "truck"]
+
+# The reference's RADDet/config/*.json "geometry" and "statistics" (reg_mean/reg_std).
+RADDET_RA_GEOMETRY = {"ranges": [256, 256, 1], "resolution": [0.1953125, 0.703125], "size": 3}
+RADDET_REG_MEAN = [0.38584477, 0.69962384]
+RADDET_REG_STD = [0.67642669, 1.21764073]
+
+HAMMING_RANGE = 0.54 - 0.46 * np.cos(2 * np.pi * np.arange(256) / 255)
+HAMMING_DOPPLER = 0.54 - 0.46 * np.cos(2 * np.pi * np.arange(64) / 63)
+
+
+def raddet_point_labels(gt):
+    """Ground truth -> float32 (N, 3) [range m, angle deg, class], the reference's
+    dataset.py:53-65: the cart_boxes centre (pixels of a 512 x 256 bird's-eye grid spanning
+    100 m x 50 m) converted to polar. Like the reference, at most 31 objects per frame (`if i > 30: break`)."""
+    points = []
+    for i in range(len(gt["cart_boxes"])):
+        if i > 30:
+            break
+        y = 50 - gt["cart_boxes"][i][0] * 50 / 256
+        x = gt["cart_boxes"][i][1] * 100 / 512 - 50.
+        points.append([np.sqrt(x ** 2 + y ** 2), np.degrees(np.arctan(x / y)),
+                       RADDET_CLASSES.index(gt["classes"][i])])
+    return np.asarray(points, dtype=np.float32).reshape(-1, 3)
+
+
+RADDET_PARSER_CLASSES = ("person", "bicycle", "car", "motorcycle", "bus", "truck")   # RADDetDataset all_classes
+
+
+def raddet_class_to_parser(class_index):
+    """A class index in the reference's alphabetical order -> the parser's all_classes index,
+    the order the app's ground truth and display use."""
+    return RADDET_PARSER_CLASSES.index(RADDET_CLASSES[int(class_index)])
+
+
+def raddet_point_to_ra_pixel(r, phi_deg):
+    """(range m, angle deg) -> (row, col) of the 256 x 256 RA view the parser's get_RA shows.
+
+    Rows are range bins of 0.1953125 m with the radar at the bottom: row = 256 - R / 0.1953125.
+    Columns are uniform in sin(angle) about the centre column: col = 128 + 128 sin(phi).
+    Fitted on the labels the parser ships: the RA indices of gt['boxes'] against
+    raddet_point_labels' (R, phi) of the same objects from gt['cart_boxes'] (median gap
+    under 1 px on both axes). Clipped to the image."""
+    row = int(round(256 - r / RADDET_RA_GEOMETRY["resolution"][0]))
+    col = int(round(128 + 128 * np.sin(np.radians(phi_deg))))
+    return min(max(row, 0), 255), min(max(col, 0), 255)
+
+
+def encode_raddet_label(points):
+    """Points (N, 3) -> (9, 64, 128): [detection, range offset, angle offset, 6 class maps],
+    a 3 x 3 patch per point. Port of the reference's RADDet/dataset/encoder.py
+    ra_encoder.encode, quirks included: a point in the last angle bin (127) gets no target,
+    as the reference's branches skip it. One change: at the first and last range bins the
+    patch is cropped, where the reference raises (no RADDet label has such a point)."""
+    geometry, size = RADDET_RA_GEOMETRY, RADDET_RA_GEOMETRY["size"]
+    res = geometry["resolution"]
+    out = (2 + 1 + 6, geometry["ranges"][0] // 4, geometry["ranges"][1] // 2)
+    m = np.zeros(out)
+    for lab in points:
+        class_index = int(lab[2]) + size
+        range_bin = int(np.clip(lab[0] / res[0] / 4, 0, out[1]))
+        range_mod = lab[0] - range_bin * res[0] * 4
+        angle_bin = int(np.clip(np.floor(lab[1] / res[1] / 2 + out[2] / 2), 0, out[2]))
+        angle_mod = lab[1] - (angle_bin - out[2] / 2) * res[1] * 2
+
+        s = int((size - 1) / 2)
+        r_lin = np.linspace(res[0] * s, -res[0] * s, size) * 4.
+        a_lin = np.linspace(res[1] * s, -res[1] * s, size) * 2.
+        px_a, px_r = np.meshgrid(a_lin, r_lin)
+        # The patch is cropped at the first and last range bins, as at the azimuth edges below;
+        # the reference writes the full patch there and raises a broadcast error.
+        top, bottom = max(range_bin - s, 0), min(range_bin + s + 1, out[1])
+        rows = slice(top, bottom)
+        kept = slice(top - (range_bin - s), bottom - (range_bin - s))
+        px_r, px_a = px_r[kept], px_a[kept]
+        reg_r = lambda px: ((px + range_mod) - RADDET_REG_MEAN[0]) / RADDET_REG_STD[0]
+        reg_a = lambda px: ((px + angle_mod) - RADDET_REG_MEAN[1]) / RADDET_REG_STD[1]
+
+        if s <= angle_bin < out[2] - s:
+            cols = slice(angle_bin - s, angle_bin + (s + 1))
+            pr, pa = px_r, px_a
+        elif angle_bin < s:
+            cols = slice(0, angle_bin + (s + 1))
+            pr, pa = px_r[:, s - angle_bin:], px_a[:, s - angle_bin:]
+        elif angle_bin >= out[2]:
+            end = s + (out[2] - angle_bin)
+            cols = slice(angle_bin - s, None)
+            pr, pa = px_r[:, :end], px_a[:, :end]
+        else:
+            continue
+        m[0, rows, cols] = 1
+        m[1, rows, cols] = reg_r(pr)
+        m[2, rows, cols] = reg_a(pa)
+        m[class_index, rows, cols] = 1
+    return m
+
+
+def decode_raddet_map(det_and_class, threshold):
+    """(9, 64, 128) network output or encoded label -> [[range, angle, confidence, class]]
+    for every cell whose detection channel reaches threshold; the reference's ra_encoder.decode."""
+    res = RADDET_RA_GEOMETRY["resolution"]
+    n_angle = det_and_class.shape[2]
+    range_bins, angle_bins = np.where(det_and_class[0] >= threshold)
+    classes = np.argmax(det_and_class[3:], axis=0)[range_bins, angle_bins]
+    points = []
+    for rb, ab, cls in zip(range_bins, angle_bins, classes):
+        r = rb * 4. * res[0] + det_and_class[1, rb, ab] * RADDET_REG_STD[0] + RADDET_REG_MEAN[0]
+        a = (ab - n_angle / 2) * 2 * res[1] + det_and_class[2, rb, ab] * RADDET_REG_STD[1] + RADDET_REG_MEAN[1]
+        points.append([r, a, det_and_class[0, rb, ab], cls])
+    return points
+
+
+def _raddet_rd_complex(adc, window, remove_dc):
+    """The reference's range then Doppler FFT of (256, 64, 8) ADC, zero Doppler centred."""
+    if remove_dc:
+        adc = adc - np.mean(adc, axis=(0, 1))
+    w_r, w_d = (HAMMING_RANGE, HAMMING_DOPPLER) if window else (np.ones(256), np.ones(64))
+    rd = np.fft.fft(adc * w_r[:, None, None], 256, axis=0)
+    return np.fft.fftshift(np.fft.fft(rd * w_d[None, :, None], 64, axis=1), axes=1)
+
+
+def raddet_rd_reference(adc, window=True):
+    """The reference's RD mode (dataset.py:85-100): DC removal, Hamming windows when window,
+    range and Doppler FFT, real || imag -> float32 (16, 256, 64), before normalization. The
+    antennas are in the reference's order, a direct reshape of (256, 64, 4, 2)."""
+    rd = _raddet_rd_complex(adc.reshape(256, 64, 8), window, remove_dc=True)
+    return np.concatenate([rd.real, rd.imag], axis=2).transpose(2, 0, 1).astype(np.float32)
+
+
+def raddet_rad_reference(adc):
+    """The reference's RAD mode (dataset.py:107-121): Hamming windows, range and Doppler FFT, the
+    8 antennas zero-padded to 256 for the angle FFT, magnitude -> float32 (64, 256, 256)
+    (Doppler, range, angle), before normalization. No DC removal, and the antennas in a
+    direct reshape's order, as in the reference; the stored RAD/ cubes differ in both
+    (docs/raddet-stored-rad-from-adc.md)."""
+    rd = _raddet_rd_complex(adc.reshape(256, 64, 8), window=True, remove_dc=False)
+    rad = np.concatenate([rd, np.zeros((256, 64, 248), np.complex64)], axis=2)
+    rad = np.fft.fftshift(np.fft.fft(rad, axis=2), axes=2)
+    return np.abs(rad).transpose(1, 0, 2).astype(np.float32)
+
+
+def raddet_rad_stored(rad):
+    """Magnitude of a stored RAD/ cube, range and angle reversed into the
+    reference's directions -> float32 (64, 256, 256) (Doppler, range, angle), before normalization."""
+    return np.abs(rad[::-1, ::-1]).transpose(2, 0, 1).astype(np.float32)
+
+
+@register
+class TFFTRadNetOnRADDet(SampleAdapter):
+    """T-FFTRadNet's input for the model config's input_mode, with point labels:
+      RAD          cube from ADC as the reference, magnitude, normalized (64, 256, 256)
+      RAD_stored   magnitude of the stored RAD cube, normalized (64, 256, 256)
+      RD           RD from ADC as the reference, normalized (16, 256, 64)
+      RD_no_window the same without windows, normalized
+      ADC          raw ADC, real then imaginary parts (16, 256, 64)
+    plus 'encoded_label' (3, 64, 128), 'class_map' (6, 64, 128) and 'box_label' (N, 3)."""
+    MODELS, DATASET = ("T_FFTRadNet",), "RADDetDataset"
+
+    def __init__(self, parser, features, model_cfg, train_cfg, splittype=None):
+        from detection_vis_backend.datasets.adapters.tfftradnet_common import (
+            feature_of_mode, load_tfftradnet_statistics)
+        super().__init__(parser, features, model_cfg, train_cfg, splittype)
+        self.mode = model_cfg.get('input_mode', 'RAD')
+        self.key = feature_of_mode("T_FFTRadNet", "RADDetDataset", self.mode, features)
+        stats = load_tfftradnet_statistics("RADDetDataset", self.mode)
+        # The reference normalizes channels last; the inputs here are built channels first.
+        self.mean = None if stats is None else np.asarray(stats["input_mean"], np.float32)[:, None, None]
+        self.std = None if stats is None else np.asarray(stats["input_std"], np.float32)[:, None, None]
+
+    def _input(self, index):
+        if self.mode == 'RAD_stored':
+            x = raddet_rad_stored(self.parser.get_RAD(index))
+        else:
+            adc = self.parser.get_ADC(index)
+            if self.mode == 'RAD':
+                x = raddet_rad_reference(adc)
+            elif self.mode == 'ADC':
+                flat = adc.reshape(256, 64, 8)
+                return np.concatenate([flat.real, flat.imag], axis=2).transpose(2, 0, 1).astype(np.float32)
+            else:
+                x = raddet_rd_reference(adc, window=self.mode == 'RD')
+        return ((x - self.mean) / self.std).astype(np.float32)
+
+    def __getitem__(self, index):
+        points = raddet_point_labels(self.parser.annotation(index))
+        encoded = encode_raddet_label(points)
+        return {self.key: self._input(index), 'encoded_label': encoded[:3].astype(np.float32),
+                'class_map': encoded[3:].astype(np.float32), 'box_label': points}

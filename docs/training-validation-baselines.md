@@ -78,8 +78,13 @@ The remaining 14 pairs are one run each. Rows below are indexed per run.
 | 18 | T_RODNet | CRUW | AP / AR (OLS) | **83.27 / 86.98** (pedestrian 82.19/85.41, cyclist 82.28/84.30, car 86.22/92.53) — on four held-out LABELLED training sequences the authors name, so, unlike rows 2–7, locally reproducible | T-RODNet Table I; split in the reference README |
 | 19 | T_RODNet | CARRADA (RA) | mIoU / mDice | **43.5 / 53.6** (IoU bg/ped/cyc/car 99.9/25.4/9.5/39.4; Dice 99.9/40.5/17.4/56.6) | T-RODNet Table II |
 | 20 | SSMRadNet | RADIal (raw ADC) | freespace mIoU; detection F1 / mAP / mAR | **0.79; 0.77 / 0.83 / 0.71** (range error (RE) 0.14 m, azimuth angle error (AE) 0.15°; 0.31 M params, 1.67 GMACs), on a random 0.8 / 0.2 frame split; detection IoU threshold not stated | SSMRadNet Table 4 |
+| 21a | T_FFTRadNet | RADIal (RD) | AP / AR / F1 @ IoU 0.5; freespace mIoU | **89.6 / 89.5 / 89.5; 80.2** (RE 0.15 m, AE 0.12°) | T-FFTRadNet Table 2, `T-FFTRadNet` |
+| 21b | T_FFTRadNet | RADIal (raw ADC) | AP / AR / F1 @ IoU 0.5; freespace mIoU | **88.2 / 86.7 / 87.4; 79.6** (RE 0.16 m, AE 0.13°) | T-FFTRadNet Table 2, `T-FFTRadNet (ADC)` |
+| 22a | T_FFTRadNet | RADDetDataset (RD) | mean class-wise AP; class-agnostic AP | **46.8**; Table 5 | T-FFTRadNet Tables 3 and 5 |
+| 22b | T_FFTRadNet | RADDetDataset (RAD) | mean class-wise AP; class-agnostic AP | **55.7**; Table 5 | T-FFTRadNet Tables 3 and 5 |
+| 22c | T_FFTRadNet | RADDetDataset (raw ADC) | mean class-wise AP; class-agnostic AP | **49.1**; Table 5 | T-FFTRadNet Tables 3 and 5 |
 
-Coverage: **22 of the 26 runs have a published number**; 4 are unbaselined
+Coverage: **27 of the 31 runs have a published number**; 4 are unbaselined
 (`RECORDNoLstm` and `RECORDNoLstmMulti` on CARRADA, each in both views) and 1 of the 20
 is bracketed rather than pointed (`RODNet_HGwIv2`).
 
@@ -135,6 +140,11 @@ evaluates -- it restores `latest_checkpoint`, not a best-val checkpoint).
 | 18 | T_RODNet / CRUW | **81.18 / 85.99** test AP/AR (1 seed, the authors' 36/4 split, final-epoch weights; pedestrian 79.39/85.45, cyclist 81.03/83.06, car 84.26/90.16) | 83.27 / 86.98 | not possible (no weights shipped); the **scorer** was checked instead — the authors' evaluator gives 81.19 / 86.00 on our final detections (see the T-RODNet section) | **reproduced** (−2.5% / −1.1%) | `T_RODNet_CRUW_Oct-20-2026_11:35:31` (epochs 1–88) + `T_RODNet_CRUW_Oct-21-2026_10:04:46` (resumed, epochs 89–100 + test) |
 | 19 | T_RODNet / CARRADA / RA | **41.01 / 49.91** test mIoU/mDice (1 seed, official split, final-epoch weights; IoU bg/ped/cyc/car 99.9/21.3/5.1/37.7, Dice 99.9/35.2/9.8/54.8). Val, same weights: 46.06 / 57.02. **Recipe has three choices the paper does not state** — MSE on one-hot masks, flips off, 100 epochs testing the final weights (see the T-RODNet / CARRADA section) | 43.5 / 53.6 | not possible (no weights shipped) | **below the pass bar** (−2.5 / −3.7 points; cyclist IoU 5.1 vs 9.5) — open, a flips-on or weighted-CE+Dice variant is pending | `T_RODNet_CARRADA_Oct-23-2026_23:15:53` (epochs 1–79) + `T_RODNet_CARRADA_Oct-24-2026_22:22:55` (epochs 80–99) + `T_RODNet_CARRADA_Oct-25-2026_09:04:47` (epoch 100 + test) |
 | 20 | SSMRadNet / RADIal (ADC) | **70.43** freespace mIoU (0–50 m); detection F1 / mAP / mAR **55.86 / 58.18 / 53.72** @ IoU 0.5, 66.97 / 69.11 / 64.96 @ IoU 0.1 (1 seed, random 0.8 / 0.2 frame split, seed 3, 1651 val frames, final weights; RE / AE 0.162 m / 0.249° @ IoU 0.5). Mamba-2 variant: within 1–3 points, see the section | 79 ; 77 / 83 / 71 | not possible (no weights shipped, and no released code trains or scores the detection head) | **not reproduced** (mIoU −8.6 points, mAP −24.8 / −13.9, mAR −17.3 / −6.0 at IoU 0.5 / 0.1); several recipe settings are ours, see the SSMRadNet section | `SSMRadNet_RADIal_Nov-02-2026_09:47:10` |
+| 21a | T_FFTRadNet / RADIal / RD | **90.5 / 89.9** test AP/AR @ IoU 0.5, freespace mIoU **79.6** (1 seed, official split, seed 3, best-val-F1 weights = epoch 131 of 150; F1 90.2, RE 0.157 m, AE 0.118°) | 89.6 / 89.5, mIoU 80.2 | **89.6 / 89.5, mIoU 80.2** (authors' checkpoint through our adapter and evaluator, all 1035 test frames) | **reproduced** (+0.9 / +0.4 / −0.6 points) | `T_FFTRadNet_RADIal_Nov-24-2026_22:01:40` |
+| 21b | T_FFTRadNet / RADIal / ADC | **88.5 / 86.4** test AP/AR @ IoU 0.5, freespace mIoU **79.8** (1 seed, official split, seed 3, best-val-F1 weights = epoch 146 of 150; RE 0.156 m, AE 0.123°) | 88.2 / 86.7, mIoU 79.6 | **88.2 / 86.7, mIoU 79.6** (authors' checkpoint, same pipeline) | **reproduced** (+0.3 / −0.3 / +0.2 points) | `T_FFTRadNet_RADIal_Nov-25-2026_14:49:35` |
+| 22a | T_FFTRadNet / RADDetDataset / RD | **45.1** test mean class-wise AP, mean class-wise AR 21.0 (1 seed, official split, seed 3, best-validation-select_score weights = epoch 64 of 150, counted from 0); class-agnostic AP @ IoU 0.5 58.3, AR 52.9 | 46.8 | not run | **reproduced** (−1.7 points) | `T_FFTRadNet_RADDetDataset_Nov-26-2026_14:13:10` |
+| 22b | T_FFTRadNet / RADDetDataset / RAD | **57.0** test mean class-wise AP, mean class-wise AR 21.7 (1 seed, official split, seed 3, best-validation-select_score weights = epoch 53 of 150, counted from 0); class-agnostic AP @ IoU 0.5 60.9, AR 54.9 | 55.7 | not run | **reproduced** (+1.3 points) | `T_FFTRadNet_RADDetDataset_Nov-26-2026_18:30:22` |
+| 22c | T_FFTRadNet / RADDetDataset / ADC | **62.7** test mean class-wise AP, mean class-wise AR 25.7 (1 seed, official split, seed 3, best-validation-select_score weights = epoch 128 of 150, counted from 0); class-agnostic AP @ IoU 0.5 **62.1**, AR 53.5 | 49.1 | **49.1** mean class-wise AP; class-agnostic AP 61.8, AR 54.5 (authors' checkpoint through our adapter and evaluator, all 2032 test frames) | **reproduced, at parity** (class-agnostic AP +0.3 vs the authors' checkpoint; the +13.6 class-wise gap is one motorcycle detection, see the RADDet section) | `T_FFTRadNet_RADDetDataset_Nov-27-2026_10:50:02` |
 
 
 **All three numeric columns are percentages**, so a row can be read across without unit
@@ -171,6 +181,11 @@ validation — real elapsed time, not GPU-busy time).
 | 18 | T_RODNet / CRUW | 156.8 M (paper Table IV 159.70 M) | FP32 | 0.82 G | 100 | **23.9 h** | 14.2 m (12 train + 2 monitor on one sequence; 12 m test pass once) |
 | 19 | T_RODNet / CARRADA RA | 156.8 M | FP32 | 0.84 G | 100 | **18.8 h** | 11 m (≈9.5 train + 1.5 val; 75 s test pass once) |
 | 20 | SSMRadNet / RADIal (ADC) | 0.307 M (paper Table 4 0.31 M) | FP32 | 3.4 M | 200 | 15.2 h | 4.6 m (train + val; slowed at times by other load on the machine) |
+| 21a | T_FFTRadNet / RADIal RD | 9.64 M (paper Table 1 9.64 M) | FP32 | 116 M (with optimizer state) | 150 | 14.5 h | 5.8 m |
+| 21b | T_FFTRadNet / RADIal ADC | 9.64 M + Fourier layers 2 × 327,680 real values | FP32 | 124 M (with optimizer state) | 150 | 22.8 h | 9.1 m (reads raw ADC files) |
+| 22a | T_FFTRadNet / RADDetDataset RD | not logged | FP32 | 86 M (with optimizer state) | 150 | 2.4 h | 1.0 m (epoch 1 10 m while the files were first read from disk) |
+| 22b | T_FFTRadNet / RADDetDataset RAD | not logged | FP32 | 95 M (with optimizer state) | 150 | 14.3 h | 5.6 m (the cubes, about 245 GB per epoch, do not fit in memory, so every epoch reads them from disk; the 4 loading workers, not the GPU, set the pace) |
+| 22c | T_FFTRadNet / RADDetDataset ADC | not logged | FP32 | 88 M (with optimizer state) | 150 | 2.4 h | 0.9 m on average (epoch 1 10 m and the next few about 5 m while the files were first read from disk, then about 1 m) |
 
 † resumed run — the row covers that DIRECTORY only, not the whole schedule, so wall time and
 epoch count understate the run (rows 2a, 3, 9, 13). ‡ killed before its test phase (4b, 13).
@@ -269,7 +284,7 @@ Rows 11/12 are mAP@0.5; rows 4a/4b/9 are mIoU; row 10 is 3D-IoU AP at four thres
 figure @0.5. Row 10 is the only one compared against the paper rather than a reference anchor,
 for the reason given in its closure section — it is the only pair that does not fall short.
 The last column names the run directory under `$MODEL_ROOTDIR`
-(`/home/kangle/dataset/trained_models`), so the weights behind every number can be found —
+(set in the repo's `.env`), so the weights behind every number can be found —
 and so that pruning old runs does not destroy the campaign's evidence by accident. Each was
 identified by matching the reported metric back to the run's `test_eval.csv` / checkpoint
 filenames, not by name: several rows come from directories no prose in this file mentions,
@@ -718,7 +733,7 @@ Three things were checked before making that change:
 ### TransRAD: validated against the authors' checkpoint (2026-10-16)
 
 TransRAD (radar-lab/TransRAD @8f9b9ad, GPL-3.0; a pristine clone with the shipped
-`model_data/best_epoch_weights.pth` lives at `/home/kangle/dataset/transrad_reference/`)
+`model_data/best_epoch_weights.pth` lives at `$DATASET_ROOTDIR/transrad_reference/`)
 is the first network added through the sample-adapter mechanism: `RADDetDataset` is
 untouched and `TransRADOnRADDet` builds the reference's sample (log-magnitude cube,
 Doppler resized 64→256 by nearest neighbour, edge boxes clamped to their larger part).
@@ -997,13 +1012,117 @@ Final weights, same scorer:
   does not shorten an epoch dominated by data loading and validation. Checkpoints 3.3 MB
   (Mamba-2 has fewer parameters: 9,176 / 30,296 per layer against 12,992 / 38,784).
 
+### T-FFTRadNet / RADIal: RD and ADC reproduced (2026-11-26)
+
+T-FFTRadNet (Giroux et al., ICCV 2023 workshop) puts a Swin Transformer encoder under
+FFTRadNet's heads, and in its ADC (analog-to-digital converter) mode learns the Fourier
+transforms itself. Our port follows the reference repo (jgiroux8/T_FFTRadNet, commit
+68bc041) module for module, so the authors' published checkpoints load with every key
+matched. Recipe as in the paper: seed 3, Adam 1e-4 decaying ×0.9 every 10 epochs, 150
+epochs, batch 4, loss weights [2, 100, 100], the official sequence split (6231 train /
+986 val / 1035 test frames), and the checkpoint with the best validation F1 tested.
+Both runs were launched with `scripts/train_tfftradnet.py`, which builds the configs as
+the Train page does.
+
+- **RD** (`T_FFTRadNet_RADIal_Nov-24-2026_22:01:40`, 2026-11-24 22:01 → 2026-11-25 12:31):
+  test average precision (AP) / average recall (AR) 90.5 / 89.9, freespace mean
+  intersection over union (mIoU) 79.6, against the paper's 89.6 / 89.5 / 80.2.
+- **ADC** (`T_FFTRadNet_RADIal_Nov-25-2026_14:49:35`, 2026-11-25 14:49 → 2026-11-26 13:35):
+  88.5 / 86.4 / 79.8, against 88.2 / 86.7 / 79.6.
+
+Validation freespace mIoU stayed near 0.70 in both runs while the test score reached
+about 80: the validation sequences are harder for that head, not a defect.
+
+**The authors' checkpoints through our pipeline** (2026-11-25, all 1035 test frames)
+give the paper's Table 2 numbers exactly — RD 89.6 / 89.5 / 80.2, ADC 88.2 / 86.7 / 79.6
+— which checks our input reading and normalization, labels, split and scoring against
+the reference independently of our training.
+
+**The published RD_Shift checkpoint expects the Doppler shift applied.** On our
+`RD_shift` mode it scores 91.4 / 88.3 / 79.5, the paper's `T-FFTRadNet (Shift)` row
+(91.3 / 88.3 / 79.5). On `RD_shift_as_published` — what the reference repo's
+`Custom_RD` code produces, building RD from ADC and discarding the shift — it scores
+80.9 / 66.6 / 58.1. So the paper's Shift row was made with the shift applied, not with
+the repo's code.
+
+**Not run** (Table 2 rows, trained only on request): Shift 91.3 / 88.3 / 79.5,
+No Windowing 89.4 / 87.6 / 79.3, ADC - NL 88.1 / 86.1 / 78.8, ADC - No Shift
+88.1 / 85.5 / 78.8.
+
+### T-FFTRadNet / RADDet: RD, RAD and ADC reproduced (2026-11-27)
+
+`T_FFTRadNet_RADDetDataset_Nov-26-2026_14:13:10`, 2026-11-26 14:13 → 16:36, launched with
+`scripts/train_tfftradnet.py`. Recipe as in the reference repo: seed 3, Adam 1e-4 decaying
+×0.9 every 10 epochs, 150 epochs, batch 16, loss weights [2, 100, 100000], the official
+split (7314 train / 812 val / 2032 test frames), and the checkpoint with the best
+validation `select_score` tested (epoch 64, counted from 0).
+
+- Test mean class-wise average precision (AP) **45.1** against the paper's 46.8 (Table 3):
+  reproduced, 1.7 points below.
+- Per class AP: person 72.6, car 62.1, bicycle 58.4, truck 49.2, bus 28.6,
+  motorcycle 0.0. Motorcycle is rare in the RADDet test split, and its zero pulls the mean
+  down.
+- Class-agnostic AP @ IoU 0.5 58.3 (@ 0.1 89.4, @ 0.3 79.2, @ 0.7 30.5), average recall
+  (AR) 52.9, range error 0.224, angle error 0.229 (as the evaluator logs them). The paper's class-agnostic figures
+  (Table 5) are not yet copied here.
+
+Class-wise AP counts only detections above confidence 0.95, as the reference does, so it
+stays at 0 for the first epochs while the class-agnostic AP is already rising.
+
+**RAD** (`T_FFTRadNet_RADDetDataset_Nov-26-2026_18:30:22`, 2026-11-26 18:30 → 2026-11-27
+08:47): same recipe with batch 4, the RAD cube as input, best validation `select_score` at
+epoch 53 (counted from 0).
+
+- Test mean class-wise AP **57.0** against the paper's 55.7 (Table 3): reproduced,
+  1.3 points above.
+- Per class AP: person 74.2, bicycle 70.0, car 63.1, truck 59.5, motorcycle 50.0,
+  bus 25.0.
+- Class-agnostic AP @ IoU 0.5 60.9 (@ 0.1 90.7, @ 0.3 81.1, @ 0.7 31.2), AR 54.9, range
+  error 0.222, angle error 0.235 (as the evaluator logs them).
+- Validation class-wise mAP peaked at 78.6 (epoch 53) and ended near 51; the validation
+  split scores well above test for this metric, so read the test number only.
+
+**ADC** (`T_FFTRadNet_RADDetDataset_Nov-27-2026_10:50:02`, 2026-11-27 10:50 → 13:12):
+same recipe as RD (batch 16), raw ADC as input, best validation `select_score` at epoch
+128 (counted from 0).
+
+- Test mean class-wise AP **62.7** against the paper's 49.1 (Table 3). Per class AP:
+  motorcycle 100.0, person 68.8, bicycle 65.6, car 63.2, truck 50.0, bus 28.6.
+- Class-agnostic AP @ IoU 0.5 62.1 (@ 0.1 91.4, @ 0.3 81.6, @ 0.7 32.6), AR 53.5, range
+  error 0.218, angle error 0.234.
+
+**The authors' ADC checkpoint through our pipeline** (2026-11-27, the same 2032 test
+frames and evaluator) scores mean class-wise AP **49.1**, the paper's number exactly, so
+our input reading, labels, split and scoring match the reference for ADC as they do on
+RADIal. Side by side:
+
+| | Our run | Authors' checkpoint |
+|---|---|---|
+| Mean class-wise AP | 62.7 | 49.1 |
+| Class-agnostic AP @ IoU 0.5 / AR | 62.1 / 53.5 | 61.8 / 54.5 |
+| Motorcycle AP / AR | 100.0 / 4.8 | 0.0 / 0.0 |
+| Bus AP | 28.6 | 50.0 |
+| Mean of the other five classes | 55.2 | 58.9 |
+
+**So the two models detect equally well, and the class-wise gap is the rare classes.**
+The test frames hold 5640 objects: car 3377, person 1280, truck 720, bicycle 204, bus 38
+and motorcycle 21 (one per frame). Class-wise AP counts only detections at confidence
+0.95 or more, so a single such detection moves a rare class between 0 and 100: our run
+found 1 of the 21 motorcycles (AP 100, AR 4.8), the authors' none. That one detection
+adds 16.7 points to the six-class mean. Class-agnostic AP, which pools all objects, is
+the stable comparison, and it agrees within 0.3 points. The remaining difference
+between the two models is training (initial weights, batch order, augmentation, GPU
+non-determinism, and which epoch is kept); measuring its spread would need several
+seeds. The same caution applies to the RD (motorcycle 0.0) and RAD (motorcycle 50.0)
+class-wise means.
+
 ### RADDet: audited before Phase 2 (2026-09-01), two defects found and fixed
 
 RADDet has **no reference weights**: the pre-trained `.ckpt` the README offers
 (`README.md:214`) is a Google Drive link that now 404s. So the weights-through-our-pipeline
 check that closed CARRADA and DAROD/RADDet is unavailable, and this pair falls under the
 "when no trained reference weights exist" procedure above. All six steps were run against
-a pristine worktree of `ZhangAoCanada/RADDet@75f4603` at `/home/kangle/projects/raddet-pristine`
+a pristine worktree of `ZhangAoCanada/RADDet@75f4603` (a local worktree, `raddet-pristine`)
 (the existing `RADDet` checkout is not usable as a reference — it carries uncommitted debug
 `print`s, `batch_size` 3 → 1, and a `break` after the first training batch).
 
@@ -1193,7 +1312,7 @@ Not needed for row 10 (above), but recording what it would take. Running the ref
 globs `train_set_dir/RAD/*/*.npy` (two levels, `part_1` … `part_5`) and reads train and test from
 separate directories. That layout exists only as `RADDet_dataset` on the USB disk (8126 train +
 2032 test). The pristine repo also needs its environment rebuilt — the venv at
-`/home/kangle/projects/RADDet/.venv` has a Python 3.12 interpreter against 3.10 site-packages, so
+of the local RADDet checkout (`RADDet/.venv`) has a Python 3.12 interpreter against 3.10 site-packages, so
 TensorFlow will not import. The one thing it would buy is neutralising the unknown-duration
 problem, by running both sides for the same number of steps.
 
@@ -1525,7 +1644,7 @@ reproducible — data not released*.
 Row 14, published **0.94 / 0.86** (mean AP at 2 m / 1 m over pedestrian, cyclist, car;
 per class 0.91/0.80, 0.93/0.88, 0.97/0.91 — RadarCrossAttention Table I, "Bivar Cross
 Atten. + offset loss"). Reference: `ravikothari510/crossattention_radar_detector`,
-checkout `/home/kangle/projects/crossattention_radar_detector` @3e2169c. Same pre-run
+commit 3e2169c. Same pre-run
 checklist as the other families; the audit found the port faithful in its arithmetic and
 wrong in its configuration.
 
@@ -1946,7 +2065,7 @@ it read 0.1025 before the gt-box defect was fixed; on RADDet 0.0031 before the i
 normalization defect. **Run it first on any pair that has a reference implementation.**
 
 Reference checkpoints, per-class results, the saved comparison tensors and the harness
-scripts are preserved outside the repo at `/home/kangle/dataset/darod_reference/`
+scripts are preserved outside the repo at `$DATASET_ROOTDIR/darod_reference/`
 (see its README). Twenty defects were found and fixed to reach the numbers above; the
 commit messages on `feat/validate-baselines` carry the details.
 
