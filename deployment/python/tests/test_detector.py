@@ -1,0 +1,88 @@
+import hashlib
+import json
+
+import numpy as np
+import pytest
+
+from radar_detector import Detector, DetectionResult
+from radar_detector.errors import BackendError, InputError
+from tests.helpers import radial_shaped_model
+from tests.test_bundle import minimal_bundle_json
+from tests.test_radial_postprocess import CONSTANTS
+
+
+@pytest.fixture(scope="module")
+def bundle_dir(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("bundle")
+    onnx_path = radial_shaped_model(folder / "model.onnx")
+    data = minimal_bundle_json(hashlib.sha256(onnx_path.read_bytes()).hexdigest())
+    data["preprocessing"] = {"in_graph": [], "input_mean": [0.0] * 32, "input_std": [1e4] * 32}
+    data["postprocessing"] = CONSTANTS
+    (folder / "bundle.json").write_text(json.dumps(data))
+    return folder
+
+
+@pytest.fixture(scope="module")
+def detector(bundle_dir):
+    return Detector(bundle_dir, warmup_frames=2)
+
+
+def frame(seed=0):
+    rng = np.random.default_rng(seed)
+    return (rng.standard_normal((512, 256, 16)) * 3e4 + 1j * rng.standard_normal((512, 256, 16)) * 3e4
+            ).astype(np.complex64)
+
+
+@pytest.mark.gpu
+def test_detect_returns_contract(detector):
+    result = detector.detect(frame(), frame_id="f7", timestamp=1.5, keep_candidates=True)
+    assert isinstance(result, DetectionResult)
+    assert result.frame_id == "f7" and result.timestamp == 1.5
+    assert isinstance(result.detections, list) and result.maps["freespace"].shape == (256, 224)
+    assert result.candidates is not None and result.candidates.shape[1] == 3
+    t = result.stage_times
+    assert t.preprocess_s > 0 and t.inference_s > 0 and t.postprocess_s > 0
+    assert t.library_total_s == pytest.approx(t.preprocess_s + t.inference_s + t.postprocess_s)
+
+
+@pytest.mark.gpu
+def test_candidates_absent_by_default(detector):
+    assert detector.detect(frame(), frame_id=1).candidates is None
+
+
+@pytest.mark.gpu
+def test_wrong_shape_refused(detector):
+    with pytest.raises(InputError, match="shape"):
+        detector.detect(np.zeros((512, 256, 8), np.complex64), frame_id=1)
+
+
+@pytest.mark.gpu
+def test_wrong_dtype_refused(detector):
+    with pytest.raises(InputError, match="dtype"):
+        detector.detect(np.zeros((512, 256, 16), np.complex128), frame_id=1)
+
+
+@pytest.mark.gpu
+def test_nan_refused(detector):
+    bad = frame()
+    bad[3, 4, 5] = np.nan
+    with pytest.raises(InputError, match="NaN"):
+        detector.detect(bad, frame_id=1)
+
+
+@pytest.mark.gpu
+def test_results_do_not_alias(detector):
+    first = detector.detect(frame(0), frame_id=1)
+    kept = first.maps["freespace"].copy()
+    detector.detect(frame(1), frame_id=2)
+    np.testing.assert_array_equal(first.maps["freespace"], kept)
+
+
+def test_unknown_backend_refused(bundle_dir):
+    with pytest.raises(BackendError, match="tensorrt"):
+        Detector(bundle_dir, backend="tensorrt")
+
+
+@pytest.mark.gpu
+def test_load_seconds_recorded(detector):
+    assert detector.load_seconds > 0 and detector.precision == "fp32" and detector.backend_name == "onnx"
