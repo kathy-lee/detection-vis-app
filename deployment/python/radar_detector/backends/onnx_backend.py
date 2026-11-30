@@ -48,7 +48,9 @@ class OnnxBackend:
         try:
             self.session = onnxruntime.InferenceSession(
                 model.SerializeToString(), sess_options=options,
-                providers=[("CUDAExecutionProvider", {"device_id": device_id})])
+                # TF32 off: on Ampere GPUs ONNX Runtime would otherwise run FP32 convolutions and
+                # matrix products with 10-bit mantissas, and "fp32" would not mean FP32.
+                providers=[("CUDAExecutionProvider", {"device_id": device_id, "use_tf32": 0})])
         except Exception as e:  # ONNX Runtime raises its own untyped errors here
             raise BackendError(f"ONNX Runtime could not create a session: {e}") from e
         providers = self.session.get_providers()

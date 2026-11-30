@@ -1,0 +1,84 @@
+"""Export the pilot run (without the reference evaluation) and check the bundle against the
+PyTorch network (repo .venv; GPU and dataset)."""
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+PILOT_RUN = "T_FFTRadNet_RADIal_Nov-24-2026_22:01:40"
+
+
+@pytest.fixture(scope="module")
+def exported(tmp_path_factory):
+    import torch  # loads CUDA and cuDNN before ONNX Runtime looks for them  # noqa: F401
+    from tools.env import repo_env
+    from tools.export import export_bundle
+
+    env = repo_env()
+    for key in ("DATASET_ROOTDIR", "MODEL_ROOTDIR"):
+        os.environ.setdefault(key, env[key])
+    os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost/postgres")
+    run_dir = Path(env["MODEL_ROOTDIR"]) / PILOT_RUN
+    if not run_dir.is_dir():
+        pytest.skip(f"{PILOT_RUN} not on this machine")
+    out = tmp_path_factory.mktemp("bundle")
+    return run_dir, export_bundle(run_dir, 131, out, reference=False)
+
+
+@pytest.mark.gpu
+@pytest.mark.dataset
+def test_bundle_loads_and_records_provenance(exported):
+    from radar_detector.bundle import load_bundle
+    _, folder = exported
+    bundle = load_bundle(folder)
+    assert bundle.provenance["checkpoint"]["epoch"] == 131
+    assert bundle.provenance["reference_accuracy"] is None
+
+
+@pytest.mark.gpu
+@pytest.mark.dataset
+def test_ground_truth_follows_the_run_split(exported):
+    import pandas as pd
+    run_dir, folder = exported
+    gt = np.load(folder / "evaluation" / "radial_test_ground_truth.npz", allow_pickle=True)
+    ids = pd.read_csv(run_dir / "test_sample_ids.csv")["original sample id in the file"].tolist()
+    assert len(gt["rd_files"]) == 1035 and gt["frame_index"].tolist() == ids
+    assert gt["freespace"].shape == (1035, 256, 224)
+
+
+@pytest.mark.gpu
+@pytest.mark.dataset
+def test_onnx_detections_equal_the_pytorch_network(exported):
+    import torch
+    from detection_vis_backend.train.inference_cost import DetectionMapPipeline
+    from radar_detector import Detector
+    from radar_detector.networks.t_fftradnet import radial
+    from tools.export import build_network
+    from detection_vis_backend.train.inference_cost import find_checkpoint
+    import json
+
+    run_dir, folder = exported
+    info = json.loads((run_dir / "train_info.txt").read_text())
+    net, _ = build_network(info["model_config"], find_checkpoint(str(run_dir), 131))
+    net = net.cuda()
+    # compare true FP32 on both sides: PyTorch's cuDNN convolutions default to TF32 on Ampere
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
+    detector = Detector(folder, warmup_frames=1)
+    gt = np.load(folder / "evaluation" / "radial_test_ground_truth.npz", allow_pickle=True)
+    root = Path(os.environ["DATASET_ROOTDIR"]) / "radial" / "RADIal-labeled" / "radar_FFT"
+    tensor = np.empty(radial.NETWORK_INPUT_SHAPE, np.float32)
+    pipeline = DetectionMapPipeline()
+    for k in (0, 400, 1000):
+        frame = np.load(root / gt["rd_files"][k])
+        result = detector.detect(frame, frame_id=k, keep_candidates=True)
+        radial.preprocess(frame, detector.bundle.preprocessing, tensor)
+        with torch.no_grad():
+            out = net(torch.from_numpy(tensor).cuda())
+        onnx_out = detector._backend.run(tensor)
+        np.testing.assert_allclose(onnx_out["detection"], out["Detection"].cpu().numpy(), atol=1e-3)
+        np.testing.assert_allclose(onnx_out["segmentation"], out["Segmentation"].cpu().numpy(), atol=1e-3)
+        (objects, freespace), = pipeline.postprocess(out, None)
+        assert len(result.detections) == len(np.asarray(objects).reshape(-1, 9))
+        assert np.mean(result.maps["freespace"] == freespace) > 0.999
