@@ -1,7 +1,7 @@
 """Replay a recorded RADIal sequence through a bundle, at a given frame rate or as fast as
 possible; print each frame's detections and stage times, and log them as JSON lines.
 
-    uv run --project deployment/python python -m tools.replay BUNDLE --fps 10 --log replay.jsonl
+    uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
 
 Frame k is started no earlier than start + k / fps. A frame that starts after its slot is
 marked late; no frame is skipped."""
@@ -62,7 +62,8 @@ def main():
     parser.add_argument("bundle", help="bundle folder")
     parser.add_argument("--sequence", default=DEFAULT_SEQUENCE, help=f"RADIal sequence (default {DEFAULT_SEQUENCE})")
     pace = parser.add_mutually_exclusive_group()
-    pace.add_argument("--fps", type=float, default=10.0, help="replay rate in frames per second (default 10)")
+    pace.add_argument("--fps", type=float, default=5.0,
+                      help="replay rate in frames per second (default 5, RADIal's radar rate, FFTRadNet paper Table 5)")
     pace.add_argument("--max-speed", action="store_true", help="no pacing: each frame as soon as the last is done")
     parser.add_argument("--precision", default="fp32", choices=["fp32", "fp16"])
     parser.add_argument("--log", help="JSON-lines log file")

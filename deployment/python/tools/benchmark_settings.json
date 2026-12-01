@@ -1,0 +1,7 @@
+{
+  "_notes": "max_drop: points a faster setting may lose on each accuracy metric against the bundle's reference_accuracy. overrides: per 'network/dataset', metric -> max drop. rate_hz: sensor rate for the deadline line; RADIal's radar runs at 5 fps (FFTRadNet paper, Table 5).",
+  "max_drop": 1.0,
+  "overrides": {"T_FFTRadNet/RADIal": {}},
+  "rate_hz": 5,
+  "warmup_frames": 10
+}

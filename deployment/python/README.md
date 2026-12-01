@@ -1,0 +1,103 @@
+# radar_detector — standalone radar object detection
+
+A Python library that runs an exported radar detection model on one frame at a time, outside
+the web app: no database, no web UI, no training workers. A model is handed over as a
+**bundle** folder; the library loads the bundle and needs nothing else.
+
+```python
+from radar_detector import Detector
+
+detector = Detector("/path/to/bundle", backend="onnx", precision="fp16")
+result = detector.detect(frame, frame_id=42, timestamp=8.4)   # frame: the bundle's input array
+result.detections      # [{"score", "class_id", "range_m", "azimuth_deg", "x_m", "y_m"}, ...]
+result.maps            # {"freespace": bool array (256, 224)}
+result.stage_times     # preprocess_s, inference_s, postprocess_s
+```
+
+- **One Detector per thread.** A Detector reuses its buffers for every frame, so it must not
+  be called from two threads at once; for parallel use, create one Detector per thread.
+- **Errors** are typed: `BundleError` (unknown format version, schema violation, changed
+  files), `InputError` (wrong shape or dtype, NaN or infinity in the frame), `BackendError`
+  (unknown backend or precision, CUDA provider not active).
+- **Logging** goes through Python's `logging`; the library never prints.
+
+Supported so far: T-FFTRadNet on RADIal (RD input), ONNX Runtime on the GPU in FP32 and
+FP16. FP32 runs with TF32 off, so it is true FP32.
+
+## Environment (this PC)
+
+The library has its own uv environment, independent of the app's `.venv`:
+
+```
+uv sync --project deployment/python
+```
+
+CUDA and cuDNN come as pip packages inside the environment; nothing is installed on the
+system. Versions measured with (from `uv.lock`):
+
+| Component | Version |
+|---|---|
+| GPU, driver | NVIDIA GeForce RTX 3090, 580.178.04 (CUDA 13.0) |
+| Python | 3.12 |
+| onnxruntime-gpu | 1.32.0 (CUDA 13 build) |
+| nvidia-cuda-runtime / nvidia-cublas | 13.5.37 / 13.10.1.6 |
+| nvidia-cudnn-cu13 | 9.28.1.4 |
+| onnx / onnxconverter-common | 1.23.2 / 1.16.0 |
+| numpy | 2.5.5 |
+
+Export runs in the app's `.venv` (torch 2.1.2+cu121, onnx 1.22.0, onnxruntime-gpu 1.18.1),
+because it needs the network's PyTorch code.
+
+## Bundle
+
+```
+<bundle folder>/                 # MODEL_ROOTDIR/bundles/<training run>/, not in git
+├── bundle.json                  # identity, provenance, input, constants, outputs, checksums
+├── model.onnx                   # the network, FP32; FP16 is converted from it at load
+├── model.pth                    # weights for the PyTorch backends (later)
+└── evaluation/                  # not part of the bundle: the benchmark's test ground truth
+    └── radial_test_ground_truth.npz
+```
+
+`deployment/bundle_schema.json` defines `bundle.json`; the library checks the format
+version, the schema and every file's checksum before it runs anything.
+
+## Commands
+
+All from the repository root. Data locations come from the repository's `.env`.
+
+Export a training run (app `.venv`; the reference evaluation runs the 1035 test frames on
+the GPU):
+
+```
+.venv/bin/python deployment/python/tools/export.py T_FFTRadNet_RADIal_Nov-24-2026_22:01:40 --epoch 131
+```
+
+Replay a RADIal sequence at the radar's 5 frames per second, printing detections and stage
+times and logging them as JSON lines:
+
+```
+uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
+```
+
+Benchmark FP32 and FP16 on the test frames (refuses to run while a training run or another
+GPU job is active):
+
+```
+uv run --project deployment/python python -m tools.benchmark BUNDLE --precisions fp32,fp16
+```
+
+`tools/benchmark_settings.json` holds the accuracy tolerance (default: at most 1.0 point
+below the bundle's `reference_accuracy` per metric, overridable per network and metric or
+with `--max-drop`) and the sensor rate for the deadline line (5 Hz for RADIal).
+
+## Tests
+
+```
+uv run --project deployment/python pytest deployment/python/tests --ignore=deployment/python/tests/equivalence -q
+PYTHONPATH=deployment/python .venv/bin/python -m pytest deployment/python/tests/equivalence -q
+```
+
+The first set runs in the library's environment. The second compares the library's
+processing, scoring and exported model with the app's code, so it runs in the app's `.venv`;
+it needs the GPU and the RADIal data.
