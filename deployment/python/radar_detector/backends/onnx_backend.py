@@ -63,6 +63,9 @@ class OnnxBackend:
         options = onnxruntime.SessionOptions()
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         options.log_severity_level = 3
+        # Fail at creation if any single node would run on the CPU: its copies between host
+        # and GPU would hide inside the inference time.
+        options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
         try:
             self.session = onnxruntime.InferenceSession(
                 model.SerializeToString(), sess_options=options,

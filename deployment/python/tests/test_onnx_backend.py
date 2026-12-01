@@ -50,6 +50,7 @@ class RecordingSession:
 
     def __init__(self, model, sess_options=None, providers=None):
         RecordingSession.created.append(dict(providers[0][1]))
+        RecordingSession.session_options = sess_options
 
     def get_providers(self):
         return ["CUDAExecutionProvider"]
@@ -74,6 +75,12 @@ def test_conv_algo_search_per_precision(tiny, recording, precision, expected):
     backend = OnnxBackend(tiny[0], precision, (1, 1, 8, 8))
     assert recording[-1]["cudnn_conv_algo_search"] == expected
     assert backend.options["cudnn_conv_algo_search"] == expected
+
+
+def test_cpu_placement_of_single_nodes_disabled(tiny, recording):
+    OnnxBackend(tiny[0], "fp32", (1, 1, 8, 8))
+    entry = RecordingSession.session_options.get_session_config_entry("session.disable_cpu_ep_fallback")
+    assert entry == "1"
 
 
 def test_conv_algo_search_override(tiny, recording):

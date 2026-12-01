@@ -40,6 +40,7 @@
     },
     "files": {
       "type": "object",
+      "required": ["model.onnx"],
       "additionalProperties": {
         "type": "object", "required": ["sha256"], "properties": {"sha256": {"type": "string"}}
       }

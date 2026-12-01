@@ -78,6 +78,39 @@ def test_results_do_not_alias(detector):
     np.testing.assert_array_equal(first.maps["freespace"], kept)
 
 
+@pytest.mark.gpu
+def test_non_finite_network_output_refused(bundle_dir, monkeypatch):
+    detector = Detector(bundle_dir, warmup_frames=0)
+    real_run = detector._backend.run
+
+    def overflowing_run(x):
+        outputs = real_run(x)
+        outputs["detection"][0, 0, 5, 5] = np.nan
+        return outputs
+
+    monkeypatch.setattr(detector._backend, "run", overflowing_run)
+    with pytest.raises(BackendError, match="non-finite"):
+        detector.detect(frame(), frame_id=1)
+
+
+def test_foreign_bundle_refused_before_the_backend(tmp_path, monkeypatch):
+    from radar_detector.backends import onnx_backend
+    from radar_detector.errors import BundleError
+
+    onnx_path = radial_shaped_model(tmp_path / "model.onnx")
+    data = minimal_bundle_json(hashlib.sha256(onnx_path.read_bytes()).hexdigest())
+    data["preprocessing"] = {"in_graph": [], "input_mean": [0.0] * 32, "input_std": [1.0] * 32}
+    data["postprocessing"] = {}  # thresholds missing
+    (tmp_path / "bundle.json").write_text(json.dumps(data))
+
+    def no_backend(*args, **kwargs):
+        raise AssertionError("the backend must not be created for an invalid bundle")
+
+    monkeypatch.setattr(onnx_backend, "OnnxBackend", no_backend)
+    with pytest.raises(BundleError, match="score_threshold"):
+        Detector(tmp_path)
+
+
 def test_unknown_backend_refused(bundle_dir):
     with pytest.raises(BackendError, match="tensorrt"):
         Detector(bundle_dir, backend="tensorrt")

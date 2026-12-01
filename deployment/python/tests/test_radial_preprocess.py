@@ -30,6 +30,33 @@ def test_normalization_per_channel():
     assert out[0, 3, 0, 0] == pytest.approx((10 - 3) / 2) and out[0, 20, 0, 0] == pytest.approx((20 - 20) / 2)
 
 
+def bundle_with(**changes):
+    from types import SimpleNamespace
+    from tests.test_radial_postprocess import CONSTANTS
+    fields = {"input": {"shape": [512, 256, 16], "dtype": "complex64", "layout": "range,doppler,receiver"},
+              "preprocessing": {"in_graph": [], "input_mean": [0.0] * 32, "input_std": [1.0] * 32},
+              "postprocessing": CONSTANTS}
+    fields.update(changes)
+    return SimpleNamespace(**fields)
+
+
+def test_validate_accepts_the_pilot_layout():
+    radial.validate(bundle_with())
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"input": {"shape": [512, 256, 8], "dtype": "complex64", "layout": "x"}}, "shape"),
+    ({"input": {"shape": [512, 256, 16], "dtype": "float32", "layout": "x"}}, "dtype"),
+    ({"preprocessing": {"in_graph": [], "input_mean": [0.0] * 31, "input_std": [1.0] * 32}}, "input_mean"),
+    ({"preprocessing": {"in_graph": [], "input_mean": [0.0] * 32}}, "input_std"),
+    ({"preprocessing": {"in_graph": [], "input_mean": [0.0] * 32, "input_std": [0.0] * 32}}, "input_std"),
+    ({"postprocessing": {"candidate_threshold": 0.05}}, "score_threshold"),
+])
+def test_validate_refuses_a_foreign_bundle(changes, message):
+    with pytest.raises(BundleError, match=message):
+        radial.validate(bundle_with(**changes))
+
+
 def test_module_for_pilot():
     assert module_for("T_FFTRadNet", "RADIal") is radial
 

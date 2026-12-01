@@ -75,6 +75,12 @@ def test_missing_listed_file_refused(tmp_path):
         load_bundle(folder)
 
 
+def test_unlisted_model_refused(tmp_path):
+    # without its entry under files, model.onnx would load without a checksum
+    with pytest.raises(BundleError, match="model.onnx"):
+        load_bundle(make_bundle(tmp_path, files={}))
+
+
 def test_packaged_schema_matches_source():
     source = DEPLOY_DIR / "bundle_schema.json"
     packaged = DEPLOY_DIR / "python" / "radar_detector" / "bundle_schema.json"

@@ -52,6 +52,7 @@ class Detector:
         self.bundle = load_bundle(bundle_dir)
         self.backend_name, self.precision = backend, precision
         self._module = module_for(self.bundle.network, self.bundle.dataset)
+        self._module.validate(self.bundle)
         self._input_shape = tuple(self.bundle.input["shape"])
         self._input_dtype = np.dtype(self.bundle.input["dtype"])
         self._tensor = np.empty(self._module.NETWORK_INPUT_SHAPE, np.float32)
@@ -92,6 +93,10 @@ class Detector:
         t1 = time.perf_counter()
         outputs = self._backend.run(tensor)
         t2 = time.perf_counter()
+        for name, value in outputs.items():
+            # an FP16 overflow would otherwise read as "nothing detected"
+            if not np.isfinite(value).all():
+                raise BackendError(f"non-finite values in network output {name!r} (frame {frame_id})")
         detections, maps, candidates = self._module.postprocess(outputs, self.bundle.postprocessing)
         maps = {name: np.array(value, copy=True) for name, value in maps.items()}
         t3 = time.perf_counter()
