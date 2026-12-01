@@ -3,8 +3,8 @@ possible; print each frame's detections and stage times, and log them as JSON li
 
     uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
 
-Frame k is started no earlier than start + k / fps. A frame that starts after its slot is
-marked late; no frame is skipped."""
+The replay starts when the first frame has been read; frame k is started no earlier than
+start + k / fps. A frame that starts after its slot is marked late; no frame is skipped."""
 import argparse
 import json
 import logging
@@ -30,12 +30,17 @@ def run_replay(detector, frames, fps, log_path, clock=time.perf_counter, sleep=t
     records = []
     log = open(log_path, "w") if log_path else None
     try:
-        start = clock()
+        start = None
         for k, frame in enumerate(frames):
+            now = clock()
+            if start is None:
+                # the replay starts when the first frame is ready, so its own read does not
+                # count against its slot; one clock reading for both keeps its wait exactly 0
+                start = now
             late = False
             if fps:
                 slot = start + k / fps
-                wait = slot - clock()
+                wait = slot - now
                 if wait > 0:
                     sleep(wait)
                 late = wait < -1e-9

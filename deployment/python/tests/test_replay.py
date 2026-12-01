@@ -57,6 +57,28 @@ def test_late_frames_are_flagged_not_skipped(tmp_path):
     assert [r["late"] for r in records] == [False, True, True] and clock.sleeps == []
 
 
+class TickingClock(FakeClock):
+    """Like a real clock, every reading is a little later than the one before."""
+
+    def time(self):
+        self.now += 1e-6
+        return self.now
+
+
+def test_first_frame_read_is_not_late():
+    clock = TickingClock()
+
+    def reading_frames(n):
+        for frame in frames(n):
+            clock.now += 0.01  # each file read takes 10 ms before the frame reaches the loop
+            yield frame
+
+    records = run_replay(FakeDetector(clock), reading_frames(3), fps=5, log_path=None, clock=clock.time,
+                         sleep=clock.sleep, out=lambda line: None)
+    assert [r["late"] for r in records] == [False, False, False]
+    assert records[0]["timestamp"] < 1e-5
+
+
 def test_max_speed_never_sleeps():
     clock = FakeClock()
     run_replay(FakeDetector(clock), frames(3), fps=None, log_path=None, clock=clock.time, sleep=clock.sleep,
