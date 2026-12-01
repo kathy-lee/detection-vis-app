@@ -51,12 +51,14 @@ because it needs the network's PyTorch code.
 ## Bundle
 
 ```
-<bundle folder>/                 # MODEL_ROOTDIR/bundles/<training run>/, not in git
-├── bundle.json                  # identity, provenance, input, constants, outputs, checksums
-├── model.onnx                   # the network, FP32; FP16 is converted from it at load
-├── model.pth                    # weights for the PyTorch backends (later)
-└── evaluation/                  # not part of the bundle: the benchmark's test ground truth
-    └── radial_test_ground_truth.npz
+MODEL_ROOTDIR/bundles/                     # not in git
+├── <training run>/                        # the bundle: exactly what is delivered
+│   ├── bundle.json                        # identity, provenance, input, constants, outputs, checksums
+│   ├── model.onnx                         # the network, FP32; FP16 is converted from it at load
+│   └── model.pth                          # weights for the PyTorch backends (later)
+└── <training run>_evaluation/             # about the bundle, never delivered
+    ├── radial_test_ground_truth.npz       # test frames' labels, written by export
+    └── benchmark/<date>/                  # report.md and report.json of each benchmark run
 ```
 
 `deployment/bundle_schema.json` defines `bundle.json`; the library checks the format

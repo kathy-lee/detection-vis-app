@@ -40,8 +40,10 @@ def test_bundle_loads_and_records_provenance(exported):
 @pytest.mark.dataset
 def test_ground_truth_follows_the_run_split(exported):
     import pandas as pd
+    from tools.evaluation import ground_truth_path
     run_dir, folder = exported
-    gt = np.load(folder / "evaluation" / "radial_test_ground_truth.npz", allow_pickle=True)
+    assert not (folder / "evaluation").exists(), "evaluation data must stay out of the bundle"
+    gt = np.load(ground_truth_path(folder), allow_pickle=True)
     ids = pd.read_csv(run_dir / "test_sample_ids.csv")["original sample id in the file"].tolist()
     assert len(gt["rd_files"]) == 1035 and gt["frame_index"].tolist() == ids
     assert gt["freespace"].shape == (1035, 256, 224)
@@ -66,7 +68,8 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
     detector = Detector(folder, warmup_frames=1)
-    gt = np.load(folder / "evaluation" / "radial_test_ground_truth.npz", allow_pickle=True)
+    from tools.evaluation import ground_truth_path
+    gt = np.load(ground_truth_path(folder), allow_pickle=True)
     root = Path(os.environ["DATASET_ROOTDIR"]) / "radial" / "RADIal-labeled" / "radar_FFT"
     tensor = np.empty(radial.NETWORK_INPUT_SHAPE, np.float32)
     pipeline = DetectionMapPipeline()

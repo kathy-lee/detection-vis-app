@@ -1,6 +1,15 @@
 import pytest
 
+from pathlib import Path
+
 from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop
+from tools.evaluation import evaluation_dir, ground_truth_path
+
+
+def test_evaluation_data_lives_beside_the_bundle():
+    bundle = Path("/data/bundles/RUN")
+    assert evaluation_dir(bundle) == Path("/data/bundles/RUN_evaluation")
+    assert ground_truth_path(bundle) == Path("/data/bundles/RUN_evaluation/radial_test_ground_truth.npz")
 
 REFERENCE = {"AP": 90.5, "AR": 89.9, "freespace_mIoU": 79.6}
 SETTINGS = {"max_drop": 1.0, "overrides": {"T_FFTRadNet/RADIal": {"freespace_mIoU": 2.0}}, "rate_hz": 5}

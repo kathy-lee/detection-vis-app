@@ -19,9 +19,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tools.evaluation import benchmark_dir, ground_truth_path
+
 SETTINGS = Path(__file__).with_name("benchmark_settings.json")
 STAGES = ("read", "preprocess", "inference", "postprocess", "total")
-GROUND_TRUTH = Path("evaluation") / "radial_test_ground_truth.npz"
 
 
 def resolve_max_drop(settings: dict, network: str, dataset: str, metrics: list, cli_max_drop: float | None) -> dict:
@@ -109,7 +110,7 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
     from tools.scoring import radial_scores
     from tools.sources.radial_source import RadialSource
 
-    gt = np.load(Path(bundle_dir) / GROUND_TRUTH, allow_pickle=True)
+    gt = np.load(ground_truth_path(bundle_dir), allow_pickle=True)
     sample_ids = [int(s) for s in gt["sample_ids"]]
     for sample, name in zip(sample_ids, gt["rd_files"]):
         if name != f"fft_{sample:06d}.npy":
@@ -148,7 +149,7 @@ def main():
     parser.add_argument("--max-drop", type=float, help="allowed drop per metric, overriding the settings file")
     parser.add_argument("--rate-hz", type=float, help="sensor rate for the deadline (default from settings)")
     parser.add_argument("--limit", type=int, help="score only the first N test frames (accuracy then not comparable)")
-    parser.add_argument("--out", help="report folder (default: next to the bundle)")
+    parser.add_argument("--out", help="report folder (default: <bundle>_evaluation/benchmark/<date>)")
     parser.add_argument("--force", action="store_true", help="run even if the machine is busy")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -178,7 +179,7 @@ def main():
               f"{'PASS' if row['accuracy']['pass'] else 'FAIL'}", flush=True)
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    out = Path(args.out) if args.out else bundle.folder.parent / f"{bundle.folder.name}_benchmark" / stamp
+    out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp
     out.mkdir(parents=True, exist_ok=True)
     report = {"bundle": {"network": bundle.network, "dataset": bundle.dataset,
                          "training_run": bundle.provenance["training_run"],

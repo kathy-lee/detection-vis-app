@@ -1,5 +1,6 @@
-"""Training run folder -> model bundle (bundle.json, model.onnx, model.pth), plus the test
-ground truth the benchmark scores against, and the FP32 eager reference accuracy.
+"""Training run folder -> model bundle (bundle.json, model.onnx, model.pth) with the FP32
+eager reference accuracy, plus the test ground truth the benchmark scores against, written
+beside the bundle in <bundle>_evaluation/.
 
 Runs in the repository's .venv (it needs the backend and PyTorch):
 
@@ -25,6 +26,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE.parents[1]))
 
 from tools.env import repo_env  # noqa: E402
+from tools.evaluation import evaluation_dir, ground_truth_path  # noqa: E402
 
 logger = logging.getLogger("export")
 
@@ -167,7 +169,7 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
     checkpoint = Path(find_checkpoint(str(run_dir), epoch))
     epoch = int(checkpoint.name.split("_epoch")[1].split("_")[0])
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "evaluation").mkdir(exist_ok=True)
+    evaluation_dir(out_dir).mkdir(exist_ok=True)
 
     net, state = build_network(model_config, checkpoint)
     logger.info("exporting %s epoch %d to %s", run_dir.name, epoch, out_dir)
@@ -175,7 +177,7 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
     torch.save({"net_state_dict": state, "epoch": epoch}, out_dir / "model.pth")
 
     info, test_loader = load_run(run_dir)
-    write_ground_truth(test_loader, run_dir, out_dir / "evaluation" / "radial_test_ground_truth.npz")
+    write_ground_truth(test_loader, run_dir, ground_truth_path(out_dir))
     accuracy = reference_accuracy(net, test_loader, info) if reference else None
 
     stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]
