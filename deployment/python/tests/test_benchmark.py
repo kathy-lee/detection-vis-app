@@ -50,8 +50,9 @@ def test_report_md_marks_failed_rows():
     latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in ("read", "preprocess", "inference",
                                                                         "postprocess", "total")}
     rows = [{"backend": "onnx", "precision": p, "accuracy": acc, "latency_ms": latency, "fps": 100.0,
-             "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0, "peak_rss_mb": 1500.0, "load_s": 2.0, "frames": 1035}
-            for p, acc in (("fp32", passing), ("fp16", failing))]
+             "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0, "peak_rss_mb": 1500.0, "load_s": 2.0, "frames": 1035,
+             "backend_options": {"cudnn_conv_algo_search": algo}}
+            for p, acc, algo in (("fp32", passing, "DEFAULT"), ("fp16", failing, "HEURISTIC"))]
     report = {"bundle": {"network": "T_FFTRadNet", "dataset": "RADIal", "training_run": "run", "epoch": 131},
               "reference": REFERENCE, "rate_hz": 5, "environment": {"gpu": "RTX 3090"}, "date": "2026-12-01",
               "rows": rows}
@@ -59,3 +60,4 @@ def test_report_md_marks_failed_rows():
     fp16_line = next(line for line in md.splitlines() if "| fp16" in line)
     fp32_line = next(line for line in md.splitlines() if "| fp32" in line)
     assert "FAIL" in fp16_line and "PASS" in fp32_line and "-10.50" in md
+    assert "cudnn_conv_algo_search=DEFAULT" in md and "cudnn_conv_algo_search=HEURISTIC" in md

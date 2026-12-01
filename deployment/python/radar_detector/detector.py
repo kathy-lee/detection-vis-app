@@ -42,7 +42,9 @@ class DetectionResult:
 
 class Detector:
     def __init__(self, bundle_dir, backend: str = "onnx", precision: str = "fp32",
-                 warmup_frames: int = 10, device_id: int = 0):
+                 warmup_frames: int = 10, device_id: int = 0, conv_algo_search: str | None = None):
+        """conv_algo_search: how cuDNN picks convolution algorithms (EXHAUSTIVE, HEURISTIC or
+        DEFAULT); None uses the backend's per-precision choice, measured on the reference PC."""
         start = time.perf_counter()
         if backend not in BACKENDS:
             raise BackendError(f"backend {backend!r} is not available in this version "
@@ -56,7 +58,8 @@ class Detector:
 
         from radar_detector.backends.onnx_backend import OnnxBackend
         self._backend = OnnxBackend(self.bundle.path("model.onnx"), precision,
-                                    self._module.NETWORK_INPUT_SHAPE, device_id)
+                                    self._module.NETWORK_INPUT_SHAPE, device_id, conv_algo_search)
+        self.backend_options = dict(self._backend.options)
 
         zeros = np.zeros(self._input_shape, self._input_dtype)
         for i in range(warmup_frames):

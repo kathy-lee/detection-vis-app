@@ -24,6 +24,13 @@ result.stage_times     # preprocess_s, inference_s, postprocess_s
 Supported so far: T-FFTRadNet on RADIal (RD input), ONNX Runtime on the GPU in FP32 and
 FP16. FP32 runs with TF32 off, so it is true FP32.
 
+**Convolution algorithm choice.** How cuDNN picks each convolution's algorithm is set per
+precision: `DEFAULT` for FP32, `HEURISTIC` for FP16. This was measured on this PC
+(versions below); ONNX Runtime's own default, an exhaustive search, chose an FP32 algorithm
+with a 19.6 GB workspace that was also 3× slower. Another GPU or ONNX Runtime version may
+need a different choice: pass `Detector(..., conv_algo_search="EXHAUSTIVE" | "HEURISTIC" |
+"DEFAULT")` and compare with the benchmark. Each benchmark report lists the options used.
+
 ## Environment (this PC)
 
 The library has its own uv environment, independent of the app's `.venv`:

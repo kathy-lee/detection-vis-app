@@ -73,7 +73,11 @@ def render_markdown(report: dict) -> str:
                      f"| {row['peak_rss_mb']:.0f} | {row['load_s']:.1f} | "
                      f"{'PASS' if row['accuracy']['pass'] else 'FAIL'} |")
     lines += ["", f"{report['rows'][0]['frames'] if report['rows'] else 0} test frames, batch size 1. "
-              "Total = disk read + the library's three stages. FPS = 1000 / mean total."]
+              "Total = disk read + the library's three stages. FPS = 1000 / mean total.", "",
+              "Backend options:"]
+    for row in report["rows"]:
+        options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
+        lines.append(f"- {row['backend']} {row['precision']}: {options}")
     return "\n".join(lines) + "\n"
 
 
@@ -132,7 +136,8 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
     return {"backend": backend, "precision": precision, "frames": n, "scores": scores,
             "latency_ms": {s: metrics.latency_summary(times[s]) for s in STAGES},
             "fps": metrics.fps(times["total"]), "deadline_miss_rate": metrics.deadline_miss_rate(times["total"], rate_hz),
-            "peak_gpu_mb": gpu.peak_mb, "peak_rss_mb": metrics.peak_rss_mb(), "load_s": detector.load_seconds}
+            "peak_gpu_mb": gpu.peak_mb, "peak_rss_mb": metrics.peak_rss_mb(), "load_s": detector.load_seconds,
+            "backend_options": detector.backend_options}
 
 
 def _child(args):

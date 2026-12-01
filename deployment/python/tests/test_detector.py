@@ -86,3 +86,10 @@ def test_unknown_backend_refused(bundle_dir):
 @pytest.mark.gpu
 def test_load_seconds_recorded(detector):
     assert detector.load_seconds > 0 and detector.precision == "fp32" and detector.backend_name == "onnx"
+
+
+@pytest.mark.gpu
+def test_backend_options_reported(detector, bundle_dir):
+    assert detector.backend_options["cudnn_conv_algo_search"] == "DEFAULT"
+    overridden = Detector(bundle_dir, warmup_frames=0, conv_algo_search="HEURISTIC")
+    assert overridden.backend_options["cudnn_conv_algo_search"] == "HEURISTIC"

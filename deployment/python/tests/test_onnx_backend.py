@@ -44,6 +44,48 @@ def test_unknown_precision_refused(tiny):
         OnnxBackend(tiny[0], "int3", (1, 1, 8, 8))
 
 
+class RecordingSession:
+    """Stands in for onnxruntime.InferenceSession and keeps the provider options it was given."""
+    created = []
+
+    def __init__(self, model, sess_options=None, providers=None):
+        RecordingSession.created.append(dict(providers[0][1]))
+
+    def get_providers(self):
+        return ["CUDAExecutionProvider"]
+
+    def io_binding(self):
+        class Binding:
+            def bind_ortvalue_output(self, name, value):
+                pass
+        return Binding()
+
+
+@pytest.fixture
+def recording(monkeypatch):
+    RecordingSession.created = []
+    monkeypatch.setattr(onnx_backend.onnxruntime, "InferenceSession", RecordingSession)
+    monkeypatch.setattr(onnx_backend.onnxruntime.OrtValue, "ortvalue_from_numpy", staticmethod(lambda a: a))
+    return RecordingSession.created
+
+
+@pytest.mark.parametrize("precision, expected", [("fp32", "DEFAULT"), ("fp16", "HEURISTIC")])
+def test_conv_algo_search_per_precision(tiny, recording, precision, expected):
+    backend = OnnxBackend(tiny[0], precision, (1, 1, 8, 8))
+    assert recording[-1]["cudnn_conv_algo_search"] == expected
+    assert backend.options["cudnn_conv_algo_search"] == expected
+
+
+def test_conv_algo_search_override(tiny, recording):
+    OnnxBackend(tiny[0], "fp32", (1, 1, 8, 8), conv_algo_search="EXHAUSTIVE")
+    assert recording[-1]["cudnn_conv_algo_search"] == "EXHAUSTIVE"
+
+
+def test_unknown_conv_algo_search_refused(tiny):
+    with pytest.raises(BackendError, match="FASTEST"):
+        OnnxBackend(tiny[0], "fp32", (1, 1, 8, 8), conv_algo_search="FASTEST")
+
+
 def test_cpu_fallback_refused(tiny, monkeypatch):
     class CpuOnlySession:
         def __init__(self, *args, **kwargs):

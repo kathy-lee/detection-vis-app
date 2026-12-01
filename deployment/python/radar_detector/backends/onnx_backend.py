@@ -18,6 +18,16 @@ logger = logging.getLogger(__name__)
 
 PRECISIONS = ("fp32", "fp16")
 
+# How cuDNN chooses each convolution's algorithm, per precision. Measured on an RTX 3090 with
+# onnxruntime-gpu 1.32.0 and cuDNN 9.28 for T-FFTRadNet / RADIal (peak GPU MB, inference ms):
+#   fp32 (TF32 off)  EXHAUSTIVE 22294 MB 89.8 ms | HEURISTIC 22294 MB 90.1 ms | DEFAULT 792 MB 29.3 ms
+#   fp16             EXHAUSTIVE   542 MB 15.0 ms | HEURISTIC   542 MB 14.9 ms | DEFAULT 540 MB 25.5 ms
+# In strict FP32 the search picks an algorithm with a 19.6 GB workspace that is also slower;
+# in FP16 the rule-based pick equals the search without its timing noise. Another GPU or
+# ONNX Runtime version may differ: Detector(conv_algo_search=...) overrides it.
+CONV_ALGO_SEARCH = {"fp32": "DEFAULT", "fp16": "HEURISTIC"}
+CONV_ALGO_SEARCH_VALUES = ("EXHAUSTIVE", "HEURISTIC", "DEFAULT")
+
 # Load the CUDA and cuDNN libraries the onnxruntime-gpu[cuda,cudnn] extras installed as pip
 # packages; without this the CUDA provider looks only on the system library path.
 if hasattr(onnxruntime, "preload_dlls"):
@@ -29,11 +39,19 @@ def _shape(value_info):
 
 
 class OnnxBackend:
-    def __init__(self, onnx_path: Path, precision: str, input_shape: tuple, device_id: int = 0):
+    def __init__(self, onnx_path: Path, precision: str, input_shape: tuple, device_id: int = 0,
+                 conv_algo_search: str | None = None):
         if precision not in PRECISIONS:
             raise BackendError(f"precision {precision!r} is not available on ONNX Runtime "
                                f"(available: {', '.join(PRECISIONS)})")
+        conv_algo_search = conv_algo_search or CONV_ALGO_SEARCH[precision]
+        if conv_algo_search not in CONV_ALGO_SEARCH_VALUES:
+            raise BackendError(f"conv_algo_search {conv_algo_search!r} is not one of "
+                               f"{', '.join(CONV_ALGO_SEARCH_VALUES)}")
         self.precision = precision
+        # TF32 off: on Ampere GPUs ONNX Runtime would otherwise run FP32 convolutions and
+        # matrix products with 10-bit mantissas, and "fp32" would not mean FP32.
+        self.options = {"device_id": device_id, "use_tf32": 0, "cudnn_conv_algo_search": conv_algo_search}
         model = onnx.load(str(onnx_path))
         if precision == "fp16":
             from onnxconverter_common import float16
@@ -48,9 +66,7 @@ class OnnxBackend:
         try:
             self.session = onnxruntime.InferenceSession(
                 model.SerializeToString(), sess_options=options,
-                # TF32 off: on Ampere GPUs ONNX Runtime would otherwise run FP32 convolutions and
-                # matrix products with 10-bit mantissas, and "fp32" would not mean FP32.
-                providers=[("CUDAExecutionProvider", {"device_id": device_id, "use_tf32": 0})])
+                providers=[("CUDAExecutionProvider", self.options)])
         except Exception as e:  # ONNX Runtime raises its own untyped errors here
             raise BackendError(f"ONNX Runtime could not create a session: {e}") from e
         providers = self.session.get_providers()
