@@ -45,12 +45,15 @@ system. Versions measured with (from `uv.lock`):
 | Component | Version |
 |---|---|
 | GPU, driver | NVIDIA GeForce RTX 3090, 580.178.04 (CUDA 13.0) |
-| Python | 3.12 |
+| Python | 3.12.13 (uv-managed, pinned in `.python-version`) |
 | onnxruntime-gpu | 1.32.0 (CUDA 13 build) |
 | nvidia-cuda-runtime / nvidia-cublas | 13.5.37 / 13.10.1.6 |
 | nvidia-cudnn-cu13 | 9.28.1.4 |
 | onnx / onnxconverter-common | 1.23.2 / 1.16.0 |
 | numpy | 2.5.5 |
+| tensorrt-cu13 | 11.5.0.63 |
+| cuda-python (cuda-bindings) | 13.5.0 |
+| nvidia-modelopt[onnx] (`deployment/modelopt` environment only, used at export time) | 0.48.0, with onnxruntime-gpu 1.30.0, onnx 1.21.0, torch 2.15.0 |
 
 Export runs in the app's `.venv` (torch 2.1.2+cu121, onnx 1.22.0, onnxruntime-gpu 1.18.1),
 because it needs the network's PyTorch code.

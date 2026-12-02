@@ -15,3 +15,7 @@ class InputError(RadarDetectorError):
 
 class BackendError(RadarDetectorError):
     """The inference backend cannot run as asked (unknown backend or precision, no GPU)."""
+
+
+class EngineError(RadarDetectorError):
+    """A TensorRT engine is missing, stale or failed to build."""

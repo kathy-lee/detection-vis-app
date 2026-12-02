@@ -1,6 +1,8 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 from radar_detector.errors import BackendError, BundleError, InputError, RadarDetectorError
 from tools.env import repo_env
 
@@ -40,3 +42,17 @@ def test_repo_env_reads_dotenv_and_environment_wins(tmp_path, monkeypatch):
 
 def test_errors_share_a_base():
     assert all(issubclass(e, RadarDetectorError) for e in (BundleError, InputError, BackendError))
+
+
+def test_engine_error_is_a_radar_detector_error():
+    from radar_detector import EngineError, RadarDetectorError
+    assert issubclass(EngineError, RadarDetectorError)
+
+
+@pytest.mark.gpu
+def test_tensorrt_and_cuda_bindings_pinned():
+    import tensorrt
+    from cuda.bindings import runtime
+    assert tensorrt.__version__ == "11.5.0.63"
+    err, count = runtime.cudaGetDeviceCount()
+    assert err == runtime.cudaError_t.cudaSuccess and count >= 1

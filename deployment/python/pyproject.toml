@@ -11,6 +11,8 @@ dependencies = [
     "onnxruntime-gpu[cuda,cudnn]==1.32.0",
     "onnxconverter-common",
     "jsonschema",
+    "tensorrt-cu13==11.5.0.63",
+    "cuda-python>=13.5.0",
 ]
 
 [dependency-groups]
