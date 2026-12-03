@@ -1,6 +1,7 @@
 """Training run folder -> model bundle (bundle.json, model.onnx, model.pth) with the FP32
-eager reference accuracy, plus the test ground truth the benchmark scores against, written
-beside the bundle in <bundle>_evaluation/.
+eager reference accuracy, plus the test ground truth the benchmark scores against and the
+training frames the reduced-precision models are calibrated on, written beside the bundle in
+<bundle>_evaluation/.
 
 Runs in the repository's .venv (it needs the backend and PyTorch):
 
@@ -26,7 +27,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE.parents[1]))
 
 from tools.env import repo_env  # noqa: E402
-from tools.evaluation import evaluation_dir, ground_truth_path  # noqa: E402
+from tools.evaluation import calibration_ids_path, evaluation_dir, ground_truth_path  # noqa: E402
 
 logger = logging.getLogger("export")
 
@@ -70,7 +71,7 @@ def git_state():
 
 
 def load_run(run_dir: Path):
-    """(train_info dict, test loader, parser of the test frames' datafile)."""
+    """(train_info dict, train loader, test loader), with the run's own split."""
     from detection_vis_backend.jobs.tasks import _parse_datafiles
     from detection_vis_backend.train.inference import relocate_datafile
     from detection_vis_backend.train.train import CreateDataLoaders
@@ -79,9 +80,33 @@ def load_run(run_dir: Path):
     datafiles = [relocate_datafile(d, d["id"]) for d in info["datafiles"]]
     _parse_datafiles(datafiles)
     with tempfile.TemporaryDirectory() as split_files:
-        _, _, test_loader = CreateDataLoaders(datafiles, info["features"], dict(info["model_config"]),
-                                              info["train_config"], split_files)
-    return info, test_loader
+        train_loader, _, test_loader = CreateDataLoaders(datafiles, info["features"], dict(info["model_config"]),
+                                                         info["train_config"], split_files)
+    return info, train_loader, test_loader
+
+
+def select_calibration(indices: list[int], n: int = 256) -> list[int]:
+    """n frames spread evenly over the split, so the calibration sees every part of the drive
+    rather than one stretch of it; the same split always gives the same frames."""
+    ordered = sorted(int(i) for i in indices)
+    if len(ordered) <= n:
+        return ordered
+    positions = np.unique(np.round(np.linspace(0, len(ordered) - 1, n)).astype(int))
+    return [ordered[p] for p in positions]
+
+
+def subset_parser(subset):
+    adapter = subset.dataset
+    if hasattr(adapter, "datasets"):  # ConcatDataset of one datafile
+        (adapter,) = adapter.datasets
+    return adapter.parser
+
+
+def write_calibration_ids(train_loader, path: Path):
+    import pandas as pd
+    parser = subset_parser(train_loader.dataset)
+    chosen = select_calibration(list(train_loader.dataset.indices))
+    pd.DataFrame({"sample_id": [parser.sample_keys[i] for i in chosen]}).to_csv(path, index=False)
 
 
 def build_network(model_config, checkpoint):
@@ -122,10 +147,7 @@ def write_ground_truth(test_loader, run_dir: Path, path: Path):
     box labels and freespace label."""
     import pandas as pd
     subset = test_loader.dataset
-    adapter = subset.dataset
-    if hasattr(adapter, "datasets"):  # ConcatDataset of one datafile
-        (adapter,) = adapter.datasets
-    parser = adapter.parser
+    parser = subset_parser(subset)
     frames = pd.read_csv(run_dir / "test_sample_ids.csv")["original sample id in the file"].tolist()
     if [int(i) for i in subset.indices] != frames:
         raise RuntimeError("the rebuilt test split differs from the run's test_sample_ids.csv")
@@ -176,8 +198,9 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
     export_onnx(net, out_dir / "model.onnx", opset)
     torch.save({"net_state_dict": state, "epoch": epoch}, out_dir / "model.pth")
 
-    info, test_loader = load_run(run_dir)
+    info, train_loader, test_loader = load_run(run_dir)
     write_ground_truth(test_loader, run_dir, ground_truth_path(out_dir))
+    write_calibration_ids(train_loader, calibration_ids_path(out_dir))
     accuracy = reference_accuracy(net, test_loader, info) if reference else None
 
     stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]

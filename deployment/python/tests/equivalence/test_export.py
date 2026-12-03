@@ -51,6 +51,18 @@ def test_ground_truth_follows_the_run_split(exported):
 
 @pytest.mark.gpu
 @pytest.mark.dataset
+def test_calibration_ids_written(exported):
+    import pandas as pd
+    from tools.evaluation import calibration_ids_path, ground_truth_path
+    _, folder = exported
+    ids = pd.read_csv(calibration_ids_path(folder))["sample_id"].tolist()
+    assert len(ids) == 256 and len(set(ids)) == 256
+    test_ids = set(int(s) for s in np.load(ground_truth_path(folder), allow_pickle=True)["sample_ids"])
+    assert not set(ids) & test_ids
+
+
+@pytest.mark.gpu
+@pytest.mark.dataset
 def test_onnx_detections_equal_the_pytorch_network(exported):
     import torch
     from detection_vis_backend.train.inference_cost import DetectionMapPipeline
