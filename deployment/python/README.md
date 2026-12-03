@@ -18,11 +18,26 @@ result.stage_times     # preprocess_s, inference_s, postprocess_s
   be called from two threads at once; for parallel use, create one Detector per thread.
 - **Errors** are typed: `BundleError` (unknown format version, schema violation, changed
   files), `InputError` (wrong shape or dtype, NaN or infinity in the frame), `BackendError`
-  (unknown backend or precision, CUDA provider not active).
+  (unknown backend or precision, CUDA provider not active, precision file missing),
+  `EngineError` (TensorRT engine missing, stale or failed to build).
 - **Logging** goes through Python's `logging`; the library never prints.
 
-Supported so far: T-FFTRadNet on RADIal (RD input), ONNX Runtime on the GPU in FP32 and
-FP16. FP32 runs with TF32 off, so it is true FP32.
+Supported so far: T-FFTRadNet on RADIal (RD input), on the GPU:
+
+| backend | precisions |
+|---|---|
+| `onnx` (ONNX Runtime) | `fp32`, `fp16` |
+| `tensorrt` (TensorRT) | `fp32`, `fp16`, `int8` |
+
+FP32 runs with TF32 off on both, so it is true FP32. Each precision runs its own model file
+in the bundle (`model.onnx`, `model_fp16.onnx`, `model_int8.onnx`), so both backends run the
+same graph at a given precision; the graph input and outputs are FP32 in all three.
+
+**TensorRT engines.** TensorRT compiles each model file into an engine for this GPU. The
+first `Detector(..., backend="tensorrt")` for a precision builds it and keeps it in
+`<bundle>/engine_cache/`; later ones load it. An engine is rebuilt when its model file, the GPU,
+TensorRT or CUDA changes. `Detector(..., build_engine=False)` refuses to build and needs the
+engine already made with `tools.build_engine` (below).
 
 **Convolution algorithm choice.** How cuDNN picks each convolution's algorithm is set per
 precision: `DEFAULT` for FP32, `HEURISTIC` for FP16. This was measured on this PC
@@ -49,7 +64,7 @@ system. Versions measured with (from `uv.lock`):
 | onnxruntime-gpu | 1.32.0 (CUDA 13 build) |
 | nvidia-cuda-runtime / nvidia-cublas | 13.5.37 / 13.10.1.6 |
 | nvidia-cudnn-cu13 | 9.28.1.4 |
-| onnx / onnxconverter-common | 1.23.2 / 1.16.0 |
+| onnx | 1.23.2 |
 | numpy | 2.5.5 |
 | tensorrt-cu13 | 11.5.0.63 |
 | cuda-python (cuda-bindings) | 13.5.0 |
@@ -64,10 +79,14 @@ because it needs the network's PyTorch code.
 MODEL_ROOTDIR/bundles/                     # not in git
 ├── <training run>/                        # the bundle: exactly what is delivered
 │   ├── bundle.json                        # identity, provenance, input, constants, outputs, checksums
-│   ├── model.onnx                         # the network, FP32; FP16 is converted from it at load
-│   └── model.pth                          # weights for the PyTorch backends (later)
+│   ├── model.onnx                         # the network, FP32
+│   ├── model_fp16.onnx                    # FP16, a few nodes kept FP32 (made by make_precision_models)
+│   ├── model_int8.onnx                    # INT8 with quantize/dequantize pairs (same)
+│   ├── model.pth                          # weights for the PyTorch backends (later)
+│   └── engine_cache/                      # TensorRT engines for this PC, rebuildable, not delivered
 └── <training run>_evaluation/             # about the bundle, never delivered
     ├── radial_test_ground_truth.npz       # test frames' labels, written by export
+    ├── calibration_sample_ids.csv         # training frames for FP16 range checks and INT8 calibration
     └── benchmark/<date>/                  # report.md and report.json of each benchmark run
 ```
 
@@ -83,6 +102,20 @@ the GPU):
 
 ```
 .venv/bin/python deployment/python/tools/export.py T_FFTRadNet_RADIal_Nov-24-2026_22:01:40 --epoch 131
+```
+
+Make the FP16 and INT8 model files and record them in `bundle.json` (runs NVIDIA Model
+Optimizer (ModelOpt) in the `deployment/modelopt` environment, on the 256 calibration frames;
+needs the GPU and the RADIal data):
+
+```
+uv run --project deployment/python python -m tools.make_precision_models BUNDLE
+```
+
+Build the TensorRT engines ahead of time (every precision the bundle has a file for):
+
+```
+uv run --project deployment/python python -m tools.build_engine BUNDLE [--precisions fp32,fp16,int8]
 ```
 
 Replay a RADIal sequence at the radar's 5 frames per second, printing detections and stage

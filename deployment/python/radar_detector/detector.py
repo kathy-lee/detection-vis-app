@@ -13,10 +13,11 @@ import numpy as np
 from radar_detector.bundle import load_bundle
 from radar_detector.errors import BackendError, InputError
 from radar_detector.networks import module_for
+from radar_detector.precision_artifacts import artifact_for
 
 logger = logging.getLogger(__name__)
 
-BACKENDS = ("onnx",)
+BACKENDS = ("onnx", "tensorrt")
 
 
 @dataclass(frozen=True)
@@ -42,13 +43,24 @@ class DetectionResult:
 
 class Detector:
     def __init__(self, bundle_dir, backend: str = "onnx", precision: str = "fp32",
-                 warmup_frames: int = 10, device_id: int = 0, conv_algo_search: str | None = None):
-        """conv_algo_search: how cuDNN picks convolution algorithms (EXHAUSTIVE, HEURISTIC or
-        DEFAULT); None uses the backend's per-precision choice, measured on the reference PC."""
+                 warmup_frames: int = 10, device_id: int = 0, conv_algo_search: str | None = None,
+                 build_engine: bool = True):
+        """backend "onnx" (ONNX Runtime: fp32, fp16) or "tensorrt" (fp32, fp16, int8); each
+        precision runs the bundle's own file for it (see precision_artifacts).
+
+        conv_algo_search: ONNX Runtime only; how cuDNN picks convolution algorithms (EXHAUSTIVE,
+        HEURISTIC or DEFAULT); None uses the backend's per-precision choice, measured on the
+        reference PC.
+        build_engine: TensorRT only; False refuses to build and needs an engine in
+        <bundle>/engine_cache made earlier (python -m tools.build_engine), so a deployment never
+        spends minutes building by surprise."""
         start = time.perf_counter()
         if backend not in BACKENDS:
             raise BackendError(f"backend {backend!r} is not available in this version "
                                f"(available: {', '.join(BACKENDS)})")
+        if backend == "tensorrt" and conv_algo_search is not None:
+            raise BackendError("conv_algo_search is an ONNX Runtime (cuDNN) setting; TensorRT chooses "
+                               "its kernels when it builds the engine")
         self.bundle = load_bundle(bundle_dir)
         self.backend_name, self.precision = backend, precision
         self._module = module_for(self.bundle.network, self.bundle.dataset)
@@ -57,9 +69,23 @@ class Detector:
         self._input_dtype = np.dtype(self.bundle.input["dtype"])
         self._tensor = np.empty(self._module.NETWORK_INPUT_SHAPE, np.float32)
 
-        from radar_detector.backends.onnx_backend import OnnxBackend
-        self._backend = OnnxBackend(self.bundle.path("model.onnx"), precision,
-                                    self._module.NETWORK_INPUT_SHAPE, device_id, conv_algo_search)
+        if backend == "onnx":
+            from radar_detector.backends import onnx_backend as backend_module
+        else:
+            from radar_detector.backends import tensorrt_backend as backend_module
+        if precision not in backend_module.PRECISIONS:
+            raise BackendError(f"precision {precision!r} is not available on {backend} "
+                               f"(available: {', '.join(backend_module.PRECISIONS)})")
+        model = artifact_for(self.bundle, precision)
+        shape = self._module.NETWORK_INPUT_SHAPE
+        if backend == "onnx":
+            self._backend = backend_module.OnnxBackend(model, precision, shape, device_id, conv_algo_search)
+        else:
+            # keyed on the file the engine is built from: a remade model_fp16.onnx needs a new
+            # engine even when model.onnx is unchanged
+            self._backend = backend_module.TensorRTBackend(
+                model, self.bundle.raw["files"][model.name]["sha256"], self.bundle.folder / "engine_cache",
+                precision, shape, device_id, build_engine)
         self.backend_options = dict(self._backend.options)
 
         zeros = np.zeros(self._input_shape, self._input_dtype)

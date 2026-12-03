@@ -13,7 +13,11 @@ from tests.test_radial_postprocess import CONSTANTS
 
 @pytest.fixture(scope="module")
 def bundle_dir(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("bundle")
+    return radial_bundle(tmp_path_factory.mktemp("bundle"))
+
+
+def radial_bundle(folder):
+    """A bundle around radial_shaped_model, with only model.onnx."""
     onnx_path = radial_shaped_model(folder / "model.onnx")
     data = minimal_bundle_json(hashlib.sha256(onnx_path.read_bytes()).hexdigest())
     data["preprocessing"] = {"in_graph": [], "input_mean": [0.0] * 32, "input_std": [1e4] * 32}
@@ -113,7 +117,35 @@ def test_foreign_bundle_refused_before_the_backend(tmp_path, monkeypatch):
 
 def test_unknown_backend_refused(bundle_dir):
     with pytest.raises(BackendError, match="tensorrt"):
-        Detector(bundle_dir, backend="tensorrt")
+        Detector(bundle_dir, backend="tpu")
+
+
+def test_int8_refused_on_onnx(bundle_dir):
+    with pytest.raises(BackendError, match="int8") as e:
+        Detector(bundle_dir, backend="onnx", precision="int8", warmup_frames=0)
+    assert "fp16" in str(e.value)
+
+
+def test_fp16_without_file_names_make_precision_models(bundle_dir):
+    with pytest.raises(BackendError, match="tools.make_precision_models"):
+        Detector(bundle_dir, precision="fp16", warmup_frames=0)
+
+
+def test_conv_algo_search_refused_on_tensorrt(bundle_dir):
+    with pytest.raises(BackendError, match="conv_algo_search"):
+        Detector(bundle_dir, backend="tensorrt", conv_algo_search="DEFAULT", warmup_frames=0)
+
+
+@pytest.mark.gpu
+def test_detector_on_tensorrt_matches_onnx(bundle_dir, tmp_path_factory):
+    trt = Detector(bundle_dir, backend="tensorrt", warmup_frames=0)
+    onnx = Detector(bundle_dir, backend="onnx", warmup_frames=0)
+    a, b = trt.detect(frame(), frame_id=1, keep_candidates=True), onnx.detect(frame(), frame_id=1,
+                                                                              keep_candidates=True)
+    np.testing.assert_allclose(a.candidates, b.candidates, atol=1e-4)
+    assert len(a.detections) == len(b.detections)
+    np.testing.assert_array_equal(a.maps["freespace"], b.maps["freespace"])
+    assert trt.backend_options["tf32"] is False and trt.backend_name == "tensorrt"
 
 
 @pytest.mark.gpu
