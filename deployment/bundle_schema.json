@@ -55,8 +55,32 @@
     "preprocessing": {"type": "object", "required": ["in_graph"],
                       "properties": {"in_graph": {"type": "array", "items": {"type": "string"}}}},
     "postprocessing": {"type": "object"},
-    "precision": {"type": "object", "required": ["pinned_fp32_layers"],
-                  "properties": {"pinned_fp32_layers": {"type": "array"}}},
+    "precision": {
+      "type": "object",
+      "required": ["artifacts"],
+      "properties": {
+        "artifacts": {
+          "type": "object",
+          "propertyNames": {"enum": ["fp16", "int8"]},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["file", "source_sha256", "tool", "tool_version", "settings", "fp32_nodes",
+                         "measured", "calibration_frames", "date"],
+            "properties": {
+              "file": {"type": "string"},
+              "source_sha256": {"type": "string"},
+              "tool": {"type": "string"},
+              "tool_version": {"type": "string"},
+              "settings": {"type": "object"},
+              "fp32_nodes": {"type": "array", "items": {"type": "string"}},
+              "measured": {"type": "object", "additionalProperties": {"type": "number"}},
+              "calibration_frames": {"type": "integer"},
+              "date": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
     "outputs": {
       "type": "object",
       "required": ["classes", "detection_fields", "maps"],

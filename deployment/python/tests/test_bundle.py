@@ -27,7 +27,7 @@ def minimal_bundle_json(onnx_sha):
         "input": {"shape": [512, 256, 16], "dtype": "complex64", "layout": "range,doppler,receiver"},
         "preprocessing": {"in_graph": []},
         "postprocessing": {},
-        "precision": {"pinned_fp32_layers": []},
+        "precision": {"artifacts": {}},
         "outputs": {"classes": ["vehicle"], "detection_fields": ["score", "class_id"], "maps": {}},
     }
 
@@ -79,6 +79,61 @@ def test_unlisted_model_refused(tmp_path):
     # without its entry under files, model.onnx would load without a checksum
     with pytest.raises(BundleError, match="model.onnx"):
         load_bundle(make_bundle(tmp_path, files={}))
+
+
+def precision_record(file, source_sha256):
+    return {"file": file, "source_sha256": source_sha256, "tool": "modelopt.autocast",
+            "tool_version": "0.48.0", "settings": {"data_max": 512}, "fp32_nodes": [],
+            "measured": {}, "calibration_frames": 256, "date": "2026-12-03T10:00:00"}
+
+
+def bundle_with_fp16(tmp_path, record_source_sha=None):
+    """A bundle listing model_fp16.onnx, with a precision record made from model.onnx unless
+    record_source_sha says otherwise."""
+    folder = make_bundle(tmp_path)
+    data = json.loads((folder / "bundle.json").read_text())
+    (folder / "model_fp16.onnx").write_bytes(b"not really fp16")
+    data["files"]["model_fp16.onnx"] = {"sha256": hashlib.sha256(b"not really fp16").hexdigest()}
+    source = record_source_sha or data["files"]["model.onnx"]["sha256"]
+    data["precision"] = {"artifacts": {"fp16": precision_record("model_fp16.onnx", source)}}
+    (folder / "bundle.json").write_text(json.dumps(data))
+    return folder, data
+
+
+def test_precision_record_loads(tmp_path):
+    folder, _ = bundle_with_fp16(tmp_path)
+    assert load_bundle(folder).precision["artifacts"]["fp16"]["file"] == "model_fp16.onnx"
+
+
+def test_stale_precision_record_refused(tmp_path):
+    # model.onnx re-exported after the FP16 file was made: the FP16 file is out of date
+    folder, _ = bundle_with_fp16(tmp_path, record_source_sha="f" * 64)
+    with pytest.raises(BundleError, match="fp16.*model.onnx"):
+        load_bundle(folder)
+
+
+def test_precision_record_file_must_be_listed(tmp_path):
+    folder, data = bundle_with_fp16(tmp_path)
+    del data["files"]["model_fp16.onnx"]
+    (folder / "bundle.json").write_text(json.dumps(data))
+    with pytest.raises(BundleError, match="model_fp16.onnx"):
+        load_bundle(folder)
+
+
+def test_schema_refuses_record_without_fp32_nodes(tmp_path):
+    folder, data = bundle_with_fp16(tmp_path)
+    del data["precision"]["artifacts"]["fp16"]["fp32_nodes"]
+    (folder / "bundle.json").write_text(json.dumps(data))
+    with pytest.raises(BundleError, match="fp32_nodes"):
+        load_bundle(folder)
+
+
+def test_schema_refuses_unknown_precision_key(tmp_path):
+    folder, data = bundle_with_fp16(tmp_path)
+    data["precision"]["artifacts"]["fp8"] = data["precision"]["artifacts"]["fp16"]
+    (folder / "bundle.json").write_text(json.dumps(data))
+    with pytest.raises(BundleError, match="fp8"):
+        load_bundle(folder)
 
 
 def test_packaged_schema_matches_source():

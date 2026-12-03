@@ -73,6 +73,17 @@ def load_bundle(folder) -> Bundle:
         if _sha256(path) != entry["sha256"]:
             raise BundleError(f"{name} changed since export: its checksum does not match bundle.json")
 
+    # A reduced-precision file made from an earlier model.onnx would pass its own checksum yet
+    # run a different network than the bundle declares.
+    source = data["files"]["model.onnx"]["sha256"]
+    for precision, record in data["precision"]["artifacts"].items():
+        if record["file"] not in data["files"]:
+            raise BundleError(f"precision record {precision} names {record['file']}, which is not listed "
+                              f"under files in bundle.json")
+        if record["source_sha256"] != source:
+            raise BundleError(f"the {precision} file {record['file']} was made from an earlier model.onnx; "
+                              f"make it again with: python -m tools.make_precision_models {folder}")
+
     return Bundle(folder=folder, network=data["network"], dataset=data["dataset"],
                   input=data["input"], preprocessing=data["preprocessing"],
                   postprocessing=data["postprocessing"], outputs=data["outputs"],

@@ -221,7 +221,7 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
                   "representation": "RADIal radar_FFT matrix as stored (fft_*.npy)"},
         "preprocessing": {"in_graph": [], "input_mean": stats["input_mean"], "input_std": stats["input_std"]},
         "postprocessing": RADIAL_POSTPROCESSING,
-        "precision": {"pinned_fp32_layers": []},
+        "precision": {"artifacts": {}},
         "outputs": RADIAL_OUTPUTS,
     }
     (out_dir / "bundle.json").write_text(json.dumps(bundle, indent=2))
