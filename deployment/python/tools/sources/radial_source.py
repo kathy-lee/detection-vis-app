@@ -19,6 +19,13 @@ class Frame:
     timestamp: float | None
     data: np.ndarray
     read_s: float
+    # time the consumer waited for the frame; set by read_ahead, None when frames are read in line
+    wait_s: float | None = None
+
+    @property
+    def ready_s(self) -> float:
+        """The time the processing loop paid to get this frame."""
+        return self.read_s if self.wait_s is None else self.wait_s
 
 
 def default_root() -> Path:

@@ -97,11 +97,26 @@ def test_cli_max_drop_overrides_settings():
     assert max_drop == {"AP": 0.5, "AR": 0.5, "freespace_mIoU": 0.5}
 
 
+def test_report_has_wait_stage():
+    assert benchmark.STAGES.index("wait") < benchmark.STAGES.index("total")
+    latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}
+    row = {"backend": "onnx", "precision": "fp32", "result": "PASS", "accuracy": evaluate_row(REFERENCE, REFERENCE, drops()),
+           "latency_ms": latency, "fps": 100.0, "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0,
+           "peak_rss_mb": 1500.0, "load_s": 2.0, "frames": 1035, "backend_options": {}}
+    base = {"bundle": {"network": "T_FFTRadNet", "dataset": "RADIal", "training_run": "run", "epoch": 131},
+            "reference": REFERENCE, "rate_hz": 5, "environment": {"gpu": "RTX 3090"}, "date": "2026-12-03",
+            "rows": [row]}
+    ahead = render_markdown({**base, "read_ahead": 2})
+    header = next(line for line in ahead.splitlines() if line.startswith("| backend | precision | read"))
+    assert "| wait |" in header
+    assert "Total = wait for the frame" in ahead and "read ahead 2" in ahead
+    assert "Total = disk read" in render_markdown({**base, "read_ahead": 0})
+
+
 def test_report_md_marks_failed_rows():
     failing = evaluate_row({"AP": 80.0, "AR": 89.9, "freespace_mIoU": 79.6}, REFERENCE, drops())
     passing = evaluate_row(REFERENCE, REFERENCE, drops())
-    latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in ("read", "preprocess", "inference",
-                                                                        "postprocess", "total")}
+    latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}
     rows = [{"backend": "onnx", "precision": p, "accuracy": acc, "latency_ms": latency, "fps": 100.0,
              "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0, "peak_rss_mb": 1500.0, "load_s": 2.0, "frames": 1035,
              "backend_options": {"cudnn_conv_algo_search": algo}}

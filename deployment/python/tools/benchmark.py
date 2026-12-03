@@ -26,7 +26,7 @@ import numpy as np
 from tools.evaluation import benchmark_dir, ground_truth_path
 
 SETTINGS = Path(__file__).with_name("benchmark_settings.json")
-STAGES = ("read", "preprocess", "inference", "postprocess", "total")
+STAGES = ("read", "wait", "preprocess", "inference", "postprocess", "total")
 
 
 def resolve_max_drop(settings: dict, network: str, dataset: str, metrics: list, cli_max_drop: float | None) -> dict:
@@ -105,8 +105,12 @@ def render_markdown(report: dict) -> str:
                      + f" | {row['fps']:.1f} | {row['deadline_miss_rate'] * 100:.1f} % | {row['peak_gpu_mb']:.0f} "
                      f"| {row['peak_rss_mb']:.0f} | {row['load_s']:.1f} | "
                      f"{'PASS' if row['accuracy']['pass'] else 'FAIL'} |")
+    depth = report.get("read_ahead", 0)
+    total = (f"Frames read ahead {depth} deep: Total = wait for the frame + the library's "
+             "three stages; read is the disk time, overlapped with the processing."
+             if depth else "Total = disk read + the library's three stages.")
     lines += ["", f"{measured[0]['frames'] if measured else 0} test frames, batch size 1. "
-              "Total = disk read + the library's three stages. FPS = 1000 / mean total.", "",
+              f"{total} FPS = 1000 / mean total.", "",
               "Backend options:"]
     for row in measured:
         options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
@@ -141,8 +145,9 @@ def machine_busy() -> list:
 
 
 def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: int, rate_hz: float,
-                limit: int | None) -> dict:
+                limit: int | None, read_ahead: int = 2) -> dict:
     """One setting over the test frames, in this (child) process."""
+    from tools.sources.read_ahead import read_ahead as read_frames_ahead
     from radar_detector import Detector
     from radar_detector.errors import EngineError
     from tools import metrics
@@ -166,12 +171,14 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
         n = min(limit, len(sample_ids)) if limit else len(sample_ids)
         times = {s: np.empty(n) for s in STAGES}
         candidates, freespace = [], []
-        for k, frame in zip(range(n), RadialSource(sample_ids=sample_ids[:n])):
+        frames = read_frames_ahead(RadialSource(sample_ids=sample_ids[:n]), read_ahead)
+        for k, frame in enumerate(frames):
             r = detector.detect(frame.data, frame_id=frame.frame_id, keep_candidates=True)
             t = r.stage_times
-            times["read"][k], times["preprocess"][k] = frame.read_s * 1e3, t.preprocess_s * 1e3
+            times["read"][k], times["wait"][k] = frame.read_s * 1e3, frame.ready_s * 1e3
+            times["preprocess"][k] = t.preprocess_s * 1e3
             times["inference"][k], times["postprocess"][k] = t.inference_s * 1e3, t.postprocess_s * 1e3
-            times["total"][k] = (frame.read_s + t.library_total_s) * 1e3
+            times["total"][k] = (frame.ready_s + t.library_total_s) * 1e3
             candidates.append(r.candidates)
             freespace.append(r.maps["freespace"])
     scores = radial_scores(candidates, list(gt["box_labels"][:n]), freespace, list(gt["freespace"][:n]))
@@ -197,6 +204,8 @@ def main():
     parser.add_argument("--max-drop", type=float, help="allowed drop per metric, overriding the settings file")
     parser.add_argument("--rate-hz", type=float, help="sensor rate for the deadline (default from settings)")
     parser.add_argument("--limit", type=int, help="score only the first N test frames (accuracy then not comparable)")
+    parser.add_argument("--read-ahead", type=int, default=2,
+                        help="frames read from disk ahead of the processing (default 2; 0 = off)")
     parser.add_argument("--out", help="report folder (default: <bundle>_evaluation/benchmark/<date>)")
     parser.add_argument("--force", action="store_true", help="run even if the machine is busy")
     args = parser.parse_args()
@@ -222,7 +231,8 @@ def main():
         print(f"\n{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
         with context.Pool(1) as pool:
             row = pool.apply(_child, ((str(bundle.folder), backend, precision,
-                                       config.get("warmup_frames", 10), rate_hz, args.limit),))
+                                       config.get("warmup_frames", 10), rate_hz, args.limit,
+                                       args.read_ahead),))
         rows.append(row)
         if "error" in row:
             print(f"  FAIL: {row['error']}", flush=True)
@@ -239,7 +249,7 @@ def main():
                          "training_run": bundle.provenance["training_run"],
                          "epoch": bundle.provenance["checkpoint"]["epoch"]},
               "reference": reference, "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
-              "environment": environment(), "date": stamp, "rows": rows}
+              "environment": environment(), "read_ahead": args.read_ahead, "date": stamp, "rows": rows}
     (out / "report.json").write_text(json.dumps(report, indent=2))
     (out / "report.md").write_text(render_markdown(report))
     print(f"report: {out / 'report.md'}")

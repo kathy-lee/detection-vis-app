@@ -137,6 +137,13 @@ uv run --project deployment/python python -m tools.benchmark BUNDLE [--backends 
 below the bundle's `reference_accuracy` per metric, overridable per network and metric or
 with `--max-drop`) and the sensor rate for the deadline line (5 Hz for RADIal).
 
+Replay (`--backend onnx|tensorrt`, `--precision fp32|fp16|int8`) and the benchmark read the
+next frames from disk while the current one is processed (`--read-ahead N`, default 2;
+`0` = off), as a sensor delivers frames independently of the processing. Each frame then
+reports `read` (the disk time) and `wait` (the time the processing waited for the frame);
+the total is wait + the library's three stages. With `--read-ahead 0` the wait equals the
+read, as before.
+
 ## Tests
 
 ```

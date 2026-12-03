@@ -97,3 +97,12 @@ def test_replay_log_records(tmp_path):
     assert record["total_ms"] == pytest.approx(2.0 + 5.0 + 20.0 + 5.0)
     assert record["detections"][0]["range_m"] == 20.0 and "freespace" not in record
     assert "r=20.0m" in lines[0] and "1 det" in lines[0]
+
+
+def test_replay_total_uses_wait_when_read_ahead():
+    clock = FakeClock()
+    read_ahead_frames = [Frame(frame_id=0, timestamp=None, data=np.zeros(1), read_s=0.002, wait_s=0.0005)]
+    (record,) = run_replay(FakeDetector(clock), read_ahead_frames, fps=None, log_path=None, clock=clock.time,
+                           sleep=clock.sleep, out=lambda line: None)
+    assert record["wait_ms"] == pytest.approx(0.5) and record["read_ms"] == pytest.approx(2.0)
+    assert record["total_ms"] == pytest.approx(0.5 + 5.0 + 20.0 + 5.0)

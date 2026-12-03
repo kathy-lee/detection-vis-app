@@ -11,6 +11,7 @@ import logging
 import time
 
 from tools.sources.radial_source import RadialSource
+from tools.sources.read_ahead import read_ahead
 
 DEFAULT_SEQUENCE = "RECORD@2020-11-22_12.45.05"  # the first of RADIal's test sequences
 
@@ -20,7 +21,7 @@ def _line(frame_id, result, record):
                      for d in result.detections[:3])
     more = " …" if len(result.detections) > 3 else ""
     late = "  LATE" if record["late"] else ""
-    return (f"frame {frame_id}  {len(result.detections)} det  read {record['read_ms']:.1f} "
+    return (f"frame {frame_id}  {len(result.detections)} det  read {record['read_ms']:.1f} wait {record['wait_ms']:.1f} "
             f"pre {record['preprocess_ms']:.1f} inf {record['inference_ms']:.1f} "
             f"post {record['postprocess_ms']:.1f} total {record['total_ms']:.1f} ms{late}  {dets}{more}")
 
@@ -48,9 +49,10 @@ def run_replay(detector, frames, fps, log_path, clock=time.perf_counter, sleep=t
             result = detector.detect(frame.data, frame_id=frame.frame_id, timestamp=timestamp)
             t = result.stage_times
             record = {"frame_id": frame.frame_id, "timestamp": timestamp, "late": late,
-                      "read_ms": frame.read_s * 1e3, "preprocess_ms": t.preprocess_s * 1e3,
+                      "read_ms": frame.read_s * 1e3, "wait_ms": frame.ready_s * 1e3,
+                      "preprocess_ms": t.preprocess_s * 1e3,
                       "inference_ms": t.inference_s * 1e3, "postprocess_ms": t.postprocess_s * 1e3,
-                      "total_ms": (frame.read_s + t.library_total_s) * 1e3,
+                      "total_ms": (frame.ready_s + t.library_total_s) * 1e3,
                       "detections": result.detections}
             records.append(record)
             out(_line(frame.frame_id, result, record))
@@ -70,20 +72,29 @@ def main():
     pace.add_argument("--fps", type=float, default=5.0,
                       help="replay rate in frames per second (default 5, RADIal's radar rate, FFTRadNet paper Table 5)")
     pace.add_argument("--max-speed", action="store_true", help="no pacing: each frame as soon as the last is done")
-    parser.add_argument("--precision", default="fp32", choices=["fp32", "fp16"])
+    parser.add_argument("--backend", default="onnx", choices=["onnx", "tensorrt"])
+    parser.add_argument("--precision", default="fp32", choices=["fp32", "fp16", "int8"],
+                        help="int8 on tensorrt only")
+    parser.add_argument("--read-ahead", type=int, default=2,
+                        help="frames read from disk ahead of the processing (default 2; 0 = off)")
     parser.add_argument("--log", help="JSON-lines log file")
     parser.add_argument("--limit", type=int, help="stop after this many frames")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     from radar_detector import Detector
-    detector = Detector(args.bundle, precision=args.precision)
-    print(f"loaded {args.bundle} ({args.precision}) in {detector.load_seconds:.2f} s")
+    detector = Detector(args.bundle, backend=args.backend, precision=args.precision)
+    print(f"loaded {args.bundle} ({args.backend} {args.precision}) in {detector.load_seconds:.2f} s")
     source = RadialSource(sequence=args.sequence)
-    frames = iter(source)
-    if args.limit:
-        frames = (f for _, f in zip(range(args.limit), frames))
-    records = run_replay(detector, frames, None if args.max_speed else args.fps, args.log)
+    frames = read_ahead(source, args.read_ahead)
+    try:
+        if args.limit:
+            limited = (f for _, f in zip(range(args.limit), frames))
+        else:
+            limited = frames
+        records = run_replay(detector, limited, None if args.max_speed else args.fps, args.log)
+    finally:
+        frames.close()
     late = sum(r["late"] for r in records)
     print(f"{len(records)} frames of {args.sequence}, {late} late")
 
