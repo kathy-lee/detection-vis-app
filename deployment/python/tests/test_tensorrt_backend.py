@@ -66,6 +66,52 @@ def test_no_build_refuses_missing_engine(tmp_path):
 
 
 @pytest.mark.gpu
+def test_engine_that_fails_to_load_is_rebuilt(tmp_path, monkeypatch):
+    backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path).close()
+    real_runtime = tensorrt_backend.trt.Runtime
+
+    class RefusingOnce:
+        """A Runtime whose first deserialization fails, as for an engine from another TensorRT
+        build with the same version string."""
+        refused = False
+
+        def __init__(self, logger):
+            self.runtime = real_runtime(logger)
+
+        def deserialize_cuda_engine(self, data):
+            if not RefusingOnce.refused:
+                RefusingOnce.refused = True
+                return None
+            return self.runtime.deserialize_cuda_engine(data)
+
+    monkeypatch.setattr(tensorrt_backend.trt, "Runtime", RefusingOnce)
+    rebuilt = backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path)
+    assert rebuilt.options["engine"] == "built"
+
+
+@pytest.mark.gpu
+def test_engine_that_fails_to_load_without_build_names_the_fix(tmp_path, monkeypatch):
+    backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path).close()
+
+    class Refusing:
+        def __init__(self, logger):
+            pass
+
+        def deserialize_cuda_engine(self, data):
+            return None
+
+    monkeypatch.setattr(tensorrt_backend.trt, "Runtime", Refusing)
+    with pytest.raises(EngineError, match="tools.build_engine"):
+        backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path, build=False)
+
+
+@pytest.mark.gpu
+def test_no_build_message_gives_a_working_command(tmp_path):
+    with pytest.raises(EngineError, match="--precisions fp16"):
+        backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path, build=False)
+
+
+@pytest.mark.gpu
 def test_outputs_are_reused_buffers(tmp_path):
     trt_backend = backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
     first, second = trt_backend.run(frame(TWO_CONV_SHAPE)), trt_backend.run(frame(TWO_CONV_SHAPE))
@@ -125,6 +171,7 @@ class AcceptingParser:
         return True
 
 
+@pytest.mark.gpu
 def test_tf32_off(tmp_path, monkeypatch):
     path, _, _ = tiny_conv_model(tmp_path / "tiny.onnx")
     monkeypatch.setattr(tensorrt_backend.trt, "Builder", RecordingBuilder)

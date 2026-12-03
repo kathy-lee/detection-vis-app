@@ -219,7 +219,7 @@ def main():
     rows = []
     context = multiprocessing.get_context("spawn")
     for backend, precision in chosen:
-        print(f"{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
+        print(f"\n{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
         with context.Pool(1) as pool:
             row = pool.apply(_child, ((str(bundle.folder), backend, precision,
                                        config.get("warmup_frames", 10), rate_hz, args.limit),))

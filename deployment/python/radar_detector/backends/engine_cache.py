@@ -5,6 +5,7 @@ An engine is tied to the model it was built from, the GPU model and the TensorRT
 versions; the record holds those, and an engine is used only when all of them equal the
 current ones. Writing the record last means a crash mid-write leaves an engine without a
 record, which counts as missing."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,14 +37,23 @@ def _paths(cache_dir: Path, precision: str):
 
 
 def load_valid(cache_dir: Path, precision: str, expected: dict) -> bytes | None:
+    """The cached engine, or None when it is missing, unreadable, damaged or made for something
+    else; None means build it again."""
     engine, record = _paths(cache_dir, precision)
     try:
         stored = json.loads(record.read_text())
         data = engine.read_bytes()
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
-    compared = {k: v for k, v in stored.items() if k not in INFORMATIONAL}
+    if not isinstance(stored, dict) or stored.get("engine_sha256") != hashlib.sha256(data).hexdigest():
+        return None
+    compared = {k: v for k, v in stored.items() if k not in INFORMATIONAL + ("engine_sha256",)}
     return data if compared == expected else None
+
+
+def discard(cache_dir: Path, precision: str) -> None:
+    for path in _paths(cache_dir, precision):
+        path.unlink(missing_ok=True)
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -60,4 +70,6 @@ def store(cache_dir: Path, precision: str, engine: bytes, record: dict) -> None:
     engine_path, record_path = _paths(cache_dir, precision)
     record_path.unlink(missing_ok=True)
     _write_atomic(engine_path, bytes(engine))
+    # the engine's own checksum, so a damaged or swapped engine file is not taken for this one
+    record = {**record, "engine_sha256": hashlib.sha256(bytes(engine)).hexdigest()}
     _write_atomic(record_path, json.dumps(record, indent=2).encode())

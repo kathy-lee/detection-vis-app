@@ -43,7 +43,23 @@ def test_engine_without_record_invalid(tmp_path):
                                    engine_cache.expected_record("fp16", SOURCE, ENVIRONMENT)) is None
 
 
+@pytest.mark.parametrize("content", ["[]", "null", '"text"'])
+def test_record_not_an_object_invalid(tmp_path, content):
+    stored(tmp_path)
+    (tmp_path / "fp16.engine.json").write_text(content)
+    assert engine_cache.load_valid(tmp_path, "fp16",
+                                   engine_cache.expected_record("fp16", SOURCE, ENVIRONMENT)) is None
+
+
+def test_damaged_engine_invalid(tmp_path):
+    stored(tmp_path)
+    (tmp_path / "fp16.engine").write_bytes(b"engine bytes cut sho")
+    assert engine_cache.load_valid(tmp_path, "fp16",
+                                   engine_cache.expected_record("fp16", SOURCE, ENVIRONMENT)) is None
+
+
 def test_store_leaves_no_temporary_files(tmp_path):
     record = stored(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["fp16.engine", "fp16.engine.json"]
-    assert json.loads((tmp_path / "fp16.engine.json").read_text()) == record
+    written = json.loads((tmp_path / "fp16.engine.json").read_text())
+    assert {k: v for k, v in written.items() if k != "engine_sha256"} == record

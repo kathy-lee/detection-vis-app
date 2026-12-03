@@ -60,14 +60,23 @@ class TensorRTBackend:
         self._host, self._device, self._stream = {}, {}, None
         self.options = {"device_id": device_id, "tf32": False}
 
+        hint = f"build it with: python -m tools.build_engine <bundle> --precisions {precision}"
         expected = engine_cache.expected_record(precision, source_sha256, current_environment(device_id))
         serialized = engine_cache.load_valid(cache_dir, precision, expected)
-        build_seconds = None
+        _check(cudart.cudaSetDevice(device_id), "set device")
+        self._runtime = trt.Runtime(_LOGGER)
+        self._engine = None
         if serialized is not None:
+            self._engine = self._runtime.deserialize_cuda_engine(serialized)
+            if self._engine is None:
+                # e.g. made by another TensorRT build that reports the same version
+                logger.warning("the cached %s engine in %s could not be loaded; discarding it", precision, cache_dir)
+                engine_cache.discard(cache_dir, precision)
+        build_seconds = None
+        if self._engine is not None:
             self.options["engine"] = "cached"
         elif not build:
-            raise EngineError(f"no valid {precision} engine in {cache_dir}; build it with: "
-                              f"python -m tools.build_engine <bundle> --precision {precision}")
+            raise EngineError(f"no usable {precision} engine in {cache_dir}; {hint}")
         else:
             logger.info("building the TensorRT %s engine from %s", precision, onnx_path)
             start = time.perf_counter()
@@ -77,13 +86,10 @@ class TensorRTBackend:
                 **expected, "build_date": datetime.datetime.now().isoformat(timespec="seconds"),
                 "build_seconds": build_seconds})
             self.options["engine"] = "built"
+            self._engine = self._runtime.deserialize_cuda_engine(serialized)
+            if self._engine is None:
+                raise EngineError(f"the {precision} engine just built from {onnx_path} could not be loaded")
         self.options["build_seconds"] = build_seconds
-
-        _check(cudart.cudaSetDevice(device_id), "set device")
-        self._runtime = trt.Runtime(_LOGGER)
-        self._engine = self._runtime.deserialize_cuda_engine(serialized)
-        if self._engine is None:
-            raise EngineError(f"the {precision} engine in {cache_dir} could not be loaded")
         self._context = self._engine.create_execution_context()
         self._stream = _check(cudart.cudaStreamCreate(), "stream create")
 

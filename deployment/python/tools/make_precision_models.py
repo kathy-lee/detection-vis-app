@@ -121,6 +121,12 @@ def make(bundle_dir: Path, precisions: list[str] = ["fp16", "int8"], keep_calibr
             artifacts[precision] = {"file": name, "source_sha256": source, **record,
                                     "calibration_frames": len(frames),
                                     "date": datetime.datetime.now().isoformat(timespec="seconds")}
+            if precision == "fp16" and "int8" not in precisions and "int8" in artifacts:
+                # INT8 keeps FP16's FP32 nodes; made from the previous FP16 list it no longer matches
+                del artifacts["int8"]
+                data["files"].pop(FILES["int8"], None)
+                print(f"{FILES['int8']} was made with the previous FP16 model's FP32 nodes and is no "
+                      f"longer listed in bundle.json; make it again with --precisions int8")
             write_json_atomic(bundle_dir / "bundle.json", data)
     finally:
         if not keep_calibration:

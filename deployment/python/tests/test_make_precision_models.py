@@ -102,6 +102,14 @@ def test_int8_alone_uses_the_recorded_fp16_nodes(bundle, maker):
     assert set(load_bundle(bundle).precision["artifacts"]) == {"fp16", "int8"}
 
 
+def test_remaking_fp16_alone_drops_the_int8_made_from_the_old_one(bundle, maker):
+    make_precision_models.make(bundle)
+    make_precision_models.make(bundle, ["fp16"])
+    loaded = load_bundle(bundle)
+    assert "int8" not in loaded.precision["artifacts"]
+    assert "model_int8.onnx" not in loaded.raw["files"]
+
+
 def test_maker_changing_the_source_model_refused(bundle, monkeypatch):
     def touching_maker(precision, onnx_in, calibration, onnx_out, keep_fp32):
         with open(onnx_in, "ab") as f:
