@@ -102,6 +102,21 @@ def test_int8_alone_uses_the_recorded_fp16_nodes(bundle, maker):
     assert set(load_bundle(bundle).precision["artifacts"]) == {"fp16", "int8"}
 
 
+def test_maker_changing_the_source_model_refused(bundle, monkeypatch):
+    def touching_maker(precision, onnx_in, calibration, onnx_out, keep_fp32):
+        with open(onnx_in, "ab") as f:
+            f.write(b"annotations")
+        shutil.copy(onnx_in, onnx_out)
+        return {"tool": "fake", "tool_version": "0", "settings": {}, "fp32_nodes": [], "measured": {}}
+
+    monkeypatch.setattr(make_precision_models, "run_maker", touching_maker)
+    before = (bundle / "bundle.json").read_text()
+    with pytest.raises(SystemExit, match="model.onnx"):
+        make_precision_models.make(bundle)
+    assert (bundle / "bundle.json").read_text() == before
+    assert not (bundle / "model_fp16.onnx").exists()
+
+
 def test_int8_without_fp16_refused(bundle, maker):
     with pytest.raises(SystemExit, match="fp16"):
         make_precision_models.make(bundle, ["int8"])

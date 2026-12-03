@@ -4,8 +4,8 @@
     python modelopt_convert.py int8 --onnx model.onnx --calibration frames.npz --out model_int8.onnx \\
         --keep-fp32 NODE ...
 
-FP16: AutoCast runs the FP32 model on the calibration frames and keeps in FP32 every node whose
-inputs or outputs exceed DATA_MAX there; the rest becomes FP16.
+FP16: the FP32 model runs on the calibration frames, one at a time; every node whose float inputs
+or outputs exceed DATA_MAX there stays FP32, and AutoCast turns the rest into FP16.
 INT8: entropy calibration inserts QuantizeLinear/DequantizeLinear pairs; the nodes named in
 --keep-fp32 are neither quantized nor turned into FP16.
 
@@ -15,6 +15,7 @@ of shape (frames, ...)."""
 import argparse
 import json
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -45,37 +46,63 @@ def fp32_nodes(model: onnx.ModelProto) -> list[str]:
             if node.op_type != "Cast" and any(types.get(t) == TensorProto.FLOAT for t in node.output)]
 
 
-def absmax(stat) -> float:
-    return float(stat.absmax) if hasattr(stat, "absmax") else float(np.max(np.abs(stat)))
+def reference_absmax(onnx_in: str, calibration_npz: str) -> dict[str, float]:
+    """{float tensor: largest absolute value over the calibration frames}, for the graph input and
+    every float tensor the FP32 model computes.
 
-
-def measure(onnx_in: str, calibration_npz: str, nodes: list[str]) -> dict:
-    """{node: largest absolute value over its inputs and outputs on the calibration frames}.
-    AutoCast only logs these numbers, so the FP32 model is run once more to record them."""
-    if not nodes:
-        return {}
-    from modelopt.onnx.autocast.referencerunner import ReferenceRunner
+    The frames run one at a time and only the running maximum is kept. AutoCast's own reference
+    run holds every intermediate tensor of every frame until the end, which for a full-size radar
+    network on 256 frames runs out of memory."""
+    import onnxruntime as ort
+    if hasattr(ort, "preload_dlls"):
+        ort.preload_dlls()
     model = onnx.load(onnx_in)
-    stats = ReferenceRunner(model, PROVIDERS).run(calibration_npz)
-    by_name = {node.name: node for node in model.graph.node}
-    return {name: max(absmax(stats[t]) for t in (*by_name[name].input, *by_name[name].output) if t in stats)
-            for name in nodes}
+    typed = onnx.shape_inference.infer_shapes(model)
+    listed = {o.name for o in model.graph.output}
+    model.graph.output.extend(v for v in typed.graph.value_info
+                              if v.type.tensor_type.elem_type == TensorProto.FLOAT and v.name not in listed)
+    session = ort.InferenceSession(model.SerializeToString(),
+                                   providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    names = [o.name for o in session.get_outputs()]
+    with np.load(calibration_npz) as data:
+        (input_name,) = data.files
+        frames = data[input_name]
+    stats = {input_name: float(np.abs(frames).max())}
+    for k in range(len(frames)):
+        for name, value in zip(names, session.run(names, {input_name: frames[k:k + 1]})):
+            stats[name] = max(stats.get(name, 0.0), float(np.abs(value).max()) if value.size else 0.0)
+    return stats
+
+
+def nodes_over(model: onnx.ModelProto, stats: dict[str, float], limit: float) -> dict[str, float]:
+    """{node: its largest float input or output} for the nodes where that exceeds limit: AutoCast's
+    range rule, over float tensors only (integer shape tensors hold sizes like 512, not data)."""
+    over = {}
+    for node in model.graph.node:
+        values = [stats[t] for t in (*node.input, *node.output) if t in stats]
+        if values and max(values) > limit:
+            over[node.name] = max(values)
+    return over
 
 
 def make_fp16(onnx_in: str, calibration_npz: str, onnx_out: str) -> dict:
-    """Writes the FP16 model: AutoCast runs the FP32 model on the calibration frames, keeps in
-    FP32 every node whose inputs or outputs exceed DATA_MAX there, and turns the rest into FP16.
-    Returns the record, with the kept nodes and their measured largest values."""
+    """Writes the FP16 model: runs the FP32 model on the calibration frames, keeps in FP32 every
+    node whose float inputs or outputs exceed DATA_MAX there, and lets AutoCast turn the rest into
+    FP16 (AutoCast also keeps in FP32 a node whose weights exceed INIT_MAX). Returns the record,
+    with the kept nodes and their measured largest values."""
     from modelopt.onnx.autocast.convert import convert_to_mixed_precision
-    model = convert_to_mixed_precision(onnx_in, low_precision_type="fp16", data_max=DATA_MAX,
+    stats = reference_absmax(onnx_in, calibration_npz)
+    over = nodes_over(onnx.load(onnx_in, load_external_data=False), stats, DATA_MAX)
+    # data_max=inf switches off AutoCast's own reference run; the nodes it would find are passed in
+    model = convert_to_mixed_precision(onnx_in, low_precision_type="fp16", data_max=np.inf,
                                        init_max=INIT_MAX, keep_io_types=True,
-                                       calibration_data=calibration_npz, providers=PROVIDERS)
+                                       nodes_to_exclude=node_patterns(list(over)), providers=PROVIDERS)
     onnx.save(model, onnx_out)
     kept = fp32_nodes(model)
     return {"tool": "modelopt.autocast", "tool_version": modelopt.__version__,
             "settings": {"low_precision_type": "fp16", "data_max": DATA_MAX, "init_max": INIT_MAX,
-                         "keep_io_types": True, "providers": PROVIDERS},
-            "fp32_nodes": kept, "measured": measure(onnx_in, calibration_npz, kept)}
+                         "keep_io_types": True, "range_measured_on": "float tensors, frame by frame"},
+            "fp32_nodes": kept, "measured": {name: over[name] for name in kept if name in over}}
 
 
 def make_int8(onnx_in: str, calibration_npz: str, onnx_out: str, keep_fp32: list[str]) -> dict:
@@ -85,14 +112,17 @@ def make_int8(onnx_in: str, calibration_npz: str, onnx_out: str, keep_fp32: list
     keep_fp32 nodes, which stay FP32. Returns the record.
 
     quantize() is told to leave the rest in FP32, and the FP16 conversion is done here: quantize()'s
-    own FP16 step can protect only whole op types, and would turn the keep_fp32 nodes into FP16."""
+    own FP16 step can protect only whole op types, and would turn the keep_fp32 nodes into FP16.
+    quantize() reads a copy: it writes shape annotations back into the file it is given."""
     from modelopt.onnx.autocast.convert import convert_to_f16
     from modelopt.onnx.quantization import quantize
     with np.load(calibration_npz) as frames:
         data = {name: frames[name] for name in frames.files}
     with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "source.onnx"
+        shutil.copyfile(onnx_in, source)
         quantized = Path(tmp) / "quantized.onnx"
-        quantize(onnx_in, quantize_mode="int8", calibration_data=data, calibration_method="entropy",
+        quantize(str(source), quantize_mode="int8", calibration_data=data, calibration_method="entropy",
                  calibration_eps=PROVIDERS, nodes_to_exclude=node_patterns(keep_fp32),
                  high_precision_dtype="fp32", output_path=str(quantized))
         model = onnx.load(str(quantized))

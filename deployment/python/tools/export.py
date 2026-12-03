@@ -1,7 +1,7 @@
 """Training run folder -> model bundle (bundle.json, model.onnx, model.pth) with the FP32
-eager reference accuracy, plus the test ground truth the benchmark scores against and the
-training frames the reduced-precision models are calibrated on, written beside the bundle in
-<bundle>_evaluation/.
+eager reference accuracy, plus the test ground truth the benchmark scores against
+(radial_test_ground_truth.npz) and the training frames the reduced-precision models are calibrated
+on (calibration_sample_ids.csv), written beside the bundle in <bundle>_evaluation/.
 
 Runs in the repository's .venv (it needs the backend and PyTorch):
 

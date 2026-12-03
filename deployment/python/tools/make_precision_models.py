@@ -68,7 +68,9 @@ def run_maker(precision: str, onnx_in: Path, calibration: Path, onnx_out: Path, 
                precision, "--onnx", str(onnx_in), "--calibration", str(calibration), "--out", str(onnx_out)]
     if keep_fp32:
         command += ["--keep-fp32", *keep_fp32]
-    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True)
+    # this library's active environment is not the ModelOpt one; uv would only warn and ignore it
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True, env=env)
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
@@ -108,6 +110,10 @@ def make(bundle_dir: Path, precisions: list[str] = ["fp16", "int8"], keep_calibr
             partial = bundle_dir / f"{name}.tmp-{os.getpid()}"
             try:
                 record = run_maker(precision, model, calibration, partial, keep)
+                # a converter that rewrites its input would leave model.onnx failing its checksum
+                if sha256(model) != source:
+                    raise SystemExit(f"the {precision} conversion changed model.onnx; the bundle no longer "
+                                     f"matches bundle.json: export it again")
                 os.replace(partial, bundle_dir / name)
             finally:
                 partial.unlink(missing_ok=True)
