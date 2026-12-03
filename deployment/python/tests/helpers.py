@@ -63,11 +63,33 @@ def tiny_conv_model(path, seed=0):
     return path, weight, bias
 
 
-def radial_shaped_model(path, seed=0):
+def radial_shaped_model(path, seed=0, input_transform=None):
     """input (1, 32, 512, 256) -> detection (1, 3, 128, 224) and segmentation (1, 1, 256, 224):
     a Conv with range stride 4 then a crop for the detection map, a 1x1 Conv, 2x2 average pool and crop for
-    the segmentation map. Weights are small so the scores stay mostly below the thresholds."""
+    the segmentation map. Weights are small so the scores stay mostly below the thresholds.
+
+    input_transform=(mean, std), 32 values each: the model instead takes the stored frame as a
+    float32 view (1, 512, 256, 16, 2) and does the layout and (x - mean) / std itself."""
     rng = np.random.default_rng(seed)
+    if input_transform is not None:
+        transformed = radial_shaped_model(path, seed)
+        model = onnx.load(str(transformed))
+        mean, std = (np.asarray(v, np.float32).reshape(1, 32, 1, 1) for v in input_transform)
+        prefix = [helper.make_node("Transpose", ["frame"], ["t"], perm=[0, 4, 3, 1, 2]),
+                  helper.make_node("Reshape", ["t", "shape32"], ["laid_out"]),
+                  helper.make_node("Sub", ["laid_out", "mean"], ["centred"]),
+                  helper.make_node("Div", ["centred", "std"], ["input"])]
+        graph = model.graph
+        nodes = prefix + list(graph.node)
+        initializers = list(graph.initializer) + [
+            numpy_helper.from_array(np.array([1, 32, 512, 256], np.int64), "shape32"),
+            numpy_helper.from_array(mean, "mean"), numpy_helper.from_array(std, "std")]
+        new_graph = helper.make_graph(
+            nodes, "radial_shaped_input_transform",
+            [helper.make_tensor_value_info("frame", TensorProto.FLOAT, [1, 512, 256, 16, 2])],
+            list(graph.output), initializers)
+        onnx.save(helper.make_model(new_graph, opset_imports=[helper.make_opsetid("", 17)]), str(path))
+        return path
     w_det = (rng.standard_normal((3, 32, 4, 1)) * 0.01).astype(np.float32)
     w_seg = (rng.standard_normal((1, 32, 1, 1)) * 0.1).astype(np.float32)
     starts = numpy_helper.from_array(np.array([0, 0], np.int64), "starts")

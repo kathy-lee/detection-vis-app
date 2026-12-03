@@ -121,7 +121,7 @@ def build_network(model_config, checkpoint):
     return net.eval(), state
 
 
-def export_onnx(net, path: Path, opset: int):
+def export_onnx(net, path: Path, opset: int, input_shape=ONNX_INPUT_SHAPE):
     import torch
 
     class Outputs(torch.nn.Module):
@@ -135,7 +135,7 @@ def export_onnx(net, path: Path, opset: int):
             return out["Detection"], out["Segmentation"]
 
     with torch.no_grad():
-        torch.onnx.export(Outputs(net).eval(), torch.zeros(ONNX_INPUT_SHAPE), str(path), opset_version=opset,
+        torch.onnx.export(Outputs(net).eval(), torch.zeros(input_shape), str(path), opset_version=opset,
                           input_names=["input"], output_names=["detection", "segmentation"],
                           do_constant_folding=True)
     import onnx
@@ -177,7 +177,10 @@ def reference_accuracy(net, test_loader, info):
                         "freespace_mIoU": float(r["mIoU"]) * 100}}
 
 
-def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bool, opset: int = 17) -> Path:
+def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bool, opset: int = 17,
+                  input_transform: str = "numpy") -> Path:
+    """input_transform "numpy": the library lays out and normalises each frame; "graph": both
+    are exported inside model.onnx, which then takes the stored frame as a float32 view."""
     import onnx
     import torch
     from detection_vis_backend.train.inference_cost import find_checkpoint
@@ -195,7 +198,15 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
 
     net, state = build_network(model_config, checkpoint)
     logger.info("exporting %s epoch %d to %s", run_dir.name, epoch, out_dir)
-    export_onnx(net, out_dir / "model.onnx", opset)
+    stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]
+    if input_transform == "graph":
+        from tools.export_transforms.t_fftradnet_radial import with_input_transform
+        export_onnx(with_input_transform(net, stats, layout=True).eval(), out_dir / "model.onnx", opset,
+                    input_shape=(1, 512, 256, 16, 2))
+        preprocessing = {"in_graph": ["layout", "normalize"]}
+    else:
+        export_onnx(net, out_dir / "model.onnx", opset)
+        preprocessing = {"in_graph": [], "input_mean": stats["input_mean"], "input_std": stats["input_std"]}
     torch.save({"net_state_dict": state, "epoch": epoch}, out_dir / "model.pth")
 
     info, train_loader, test_loader = load_run(run_dir)
@@ -203,7 +214,6 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
     write_calibration_ids(train_loader, calibration_ids_path(out_dir))
     accuracy = reference_accuracy(net, test_loader, info) if reference else None
 
-    stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]
     bundle = {
         "bundle_format_version": 1,
         "network": "T_FFTRadNet",
@@ -219,7 +229,7 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
         "files": {name: {"sha256": sha256(out_dir / name)} for name in ("model.onnx", "model.pth")},
         "input": {"shape": [512, 256, 16], "dtype": "complex64", "layout": "range,doppler,receiver",
                   "representation": "RADIal radar_FFT matrix as stored (fft_*.npy)"},
-        "preprocessing": {"in_graph": [], "input_mean": stats["input_mean"], "input_std": stats["input_std"]},
+        "preprocessing": preprocessing,
         "postprocessing": RADIAL_POSTPROCESSING,
         "precision": {"artifacts": {}},
         "outputs": RADIAL_OUTPUTS,
@@ -236,6 +246,9 @@ def main():
     parser.add_argument("--skip-reference", action="store_true",
                         help="do not run the FP32 test-set evaluation (reference_accuracy stays null)")
     parser.add_argument("--opset", type=int, default=17)
+    parser.add_argument("--input-transform", choices=("numpy", "graph"), default="numpy",
+                        help="where the input layout and normalisation run: in the library's NumPy "
+                             "preprocessing (default) or inside model.onnx")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -245,7 +258,8 @@ def main():
     os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost/postgres")
     model_root = Path(env["MODEL_ROOTDIR"])
     out = Path(args.out) if args.out else model_root / "bundles" / args.run
-    folder = export_bundle(model_root / args.run, args.epoch, out, not args.skip_reference, args.opset)
+    folder = export_bundle(model_root / args.run, args.epoch, out, not args.skip_reference, args.opset,
+                           args.input_transform)
     accuracy = json.loads((folder / "bundle.json").read_text())["provenance"]["reference_accuracy"]
     print(f"bundle: {folder}")
     if accuracy:

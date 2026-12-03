@@ -137,6 +137,21 @@ def test_conv_algo_search_refused_on_tensorrt(bundle_dir):
 
 
 @pytest.mark.gpu
+def test_detector_runs_layout_in_graph_bundle(bundle_dir, tmp_path):
+    folder = tmp_path / "in_graph"
+    folder.mkdir()
+    onnx_path = radial_shaped_model(folder / "model.onnx", input_transform=([0.0] * 32, [1e4] * 32))
+    data = minimal_bundle_json(hashlib.sha256(onnx_path.read_bytes()).hexdigest())
+    data["preprocessing"] = {"in_graph": ["layout", "normalize"]}
+    data["postprocessing"] = CONSTANTS
+    (folder / "bundle.json").write_text(json.dumps(data))
+    in_graph = Detector(folder, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
+    numpy_side = Detector(bundle_dir, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
+    np.testing.assert_allclose(in_graph.candidates, numpy_side.candidates, atol=1e-4)
+    np.testing.assert_array_equal(in_graph.maps["freespace"], numpy_side.maps["freespace"])
+
+
+@pytest.mark.gpu
 def test_detector_on_tensorrt_matches_onnx(bundle_dir, tmp_path_factory):
     trt = Detector(bundle_dir, backend="tensorrt", warmup_frames=0)
     onnx = Detector(bundle_dir, backend="onnx", warmup_frames=0)

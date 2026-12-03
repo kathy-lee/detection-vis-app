@@ -57,6 +57,53 @@ def test_validate_refuses_a_foreign_bundle(changes, message):
         radial.validate(bundle_with(**changes))
 
 
+LAYOUT_IN_GRAPH = {"in_graph": ["layout", "normalize"]}
+NORMALIZE_IN_GRAPH = {"in_graph": ["normalize"]}
+
+
+def random_frame(seed=0):
+    rng = np.random.default_rng(seed)
+    return (rng.standard_normal((512, 256, 16)) + 1j * rng.standard_normal((512, 256, 16))).astype(np.complex64)
+
+
+def test_layout_in_graph_hands_frame_over_without_copy():
+    frame = random_frame()
+    result = radial.preprocess(frame, LAYOUT_IN_GRAPH, np.empty((1, 32, 512, 256), np.float32))
+    assert result.shape == (1, 512, 256, 16, 2) and result.dtype == np.float32
+    assert np.shares_memory(result, frame)
+    assert result[0, 3, 4, 5, 0] == frame[3, 4, 5].real and result[0, 3, 4, 5, 1] == frame[3, 4, 5].imag
+
+
+def test_normalize_in_graph_skips_numpy_normalization():
+    frame = random_frame()
+    out = np.empty((1, 32, 512, 256), np.float32)
+    radial.preprocess(frame, NORMALIZE_IN_GRAPH, out)
+    np.testing.assert_array_equal(out[0, :16], frame.real.transpose(2, 0, 1))
+    np.testing.assert_array_equal(out[0, 16:], frame.imag.transpose(2, 0, 1))
+
+
+@pytest.mark.parametrize("preprocessing, message", [
+    ({"in_graph": ["normalise"]}, "normalise"),
+    ({"in_graph": ["layout"]}, "layout"),
+    ({"in_graph": ["normalize"], "input_mean": [0.0] * 32, "input_std": [1.0] * 32}, "input_mean"),
+    ({"in_graph": []}, "input_mean"),
+], ids=["unknown_step", "layout_without_normalize", "normalize_in_graph_with_constants", "no_normalization_anywhere"])
+def test_in_graph_combination_refused(preprocessing, message):
+    with pytest.raises(BundleError, match=message):
+        radial.validate(bundle_with(preprocessing=preprocessing))
+
+
+@pytest.mark.parametrize("preprocessing", [LAYOUT_IN_GRAPH, NORMALIZE_IN_GRAPH])
+def test_in_graph_combination_accepted(preprocessing):
+    radial.validate(bundle_with(preprocessing=preprocessing))
+
+
+def test_network_input_shape_follows_in_graph():
+    assert radial.network_input_shape(LAYOUT_IN_GRAPH) == (1, 512, 256, 16, 2)
+    assert radial.network_input_shape(NORMALIZE_IN_GRAPH) == (1, 32, 512, 256)
+    assert radial.network_input_shape(UNIT) == (1, 32, 512, 256)
+
+
 def test_module_for_pilot():
     assert module_for("T_FFTRadNet", "RADIal") is radial
 

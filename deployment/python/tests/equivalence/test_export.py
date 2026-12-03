@@ -61,6 +61,37 @@ def test_calibration_ids_written(exported):
     assert not set(ids) & test_ids
 
 
+def test_graph_input_transform_matches_numpy(tmp_path):
+    """The exported layout + normalisation equals the library's NumPy preprocessing."""
+    import onnxruntime
+    import torch
+    from radar_detector.networks.t_fftradnet import radial
+    from tools.export_transforms.t_fftradnet_radial import with_input_transform
+
+    rng = np.random.default_rng(0)
+    mean = list(rng.standard_normal(32) * 100)
+    std = list(rng.uniform(1e4, 4e4, 32))
+    conv = torch.nn.Conv2d(32, 4, 3).eval()
+    wrapped = with_input_transform(conv, {"input_mean": mean, "input_std": std}, layout=True).eval()
+    with torch.no_grad():
+        torch.onnx.export(wrapped, torch.zeros(1, 512, 256, 16, 2), str(tmp_path / "wrapped.onnx"), opset_version=17,
+                          input_names=["input"])
+        torch.onnx.export(conv, torch.zeros(1, 32, 512, 256), str(tmp_path / "bare.onnx"), opset_version=17,
+                          input_names=["input"])
+    frame = ((rng.standard_normal((512, 256, 16)) + 1j * rng.standard_normal((512, 256, 16))) * 3e4).astype(np.complex64)
+    layout = radial.preprocess(frame, {"in_graph": ["layout", "normalize"]}, None)
+    normalised = radial.preprocess(frame, {"in_graph": [], "input_mean": mean, "input_std": std},
+                                   np.empty((1, 32, 512, 256), np.float32))
+
+    def run(name, x):
+        session = onnxruntime.InferenceSession(str(tmp_path / name), providers=["CPUExecutionProvider"])
+        return session.run(None, {"input": x})[0]
+
+    expected = run("bare.onnx", normalised)
+    np.testing.assert_allclose(run("wrapped.onnx", layout), expected, rtol=0,
+                               atol=1e-5 * np.abs(expected).max())
+
+
 @pytest.mark.gpu
 @pytest.mark.dataset
 def test_onnx_detections_equal_the_pytorch_network(exported):

@@ -18,7 +18,7 @@ def build(bundle_dir: Path, precisions: list[str] | None, device_id: int = 0) ->
     bundle = load_bundle(bundle_dir)
     if precisions is None:
         precisions = [p for p, name in ARTIFACTS.items() if name in bundle.raw["files"]]
-    shape = module_for(bundle.network, bundle.dataset).NETWORK_INPUT_SHAPE
+    shape = module_for(bundle.network, bundle.dataset).network_input_shape(bundle.preprocessing)
     results = []
     for precision in precisions:
         model = artifact_for(bundle, precision)

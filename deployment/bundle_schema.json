@@ -53,7 +53,8 @@
                      "representation": {"type": "string"}}
     },
     "preprocessing": {"type": "object", "required": ["in_graph"],
-                      "properties": {"in_graph": {"type": "array", "items": {"type": "string"}}}},
+                      "properties": {"in_graph": {"type": "array", "uniqueItems": true,
+                                                  "items": {"enum": ["layout", "normalize"]}}}},
     "postprocessing": {"type": "object"},
     "precision": {
       "type": "object",

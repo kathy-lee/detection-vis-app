@@ -55,9 +55,10 @@ def calibration_frames(bundle) -> np.ndarray:
     with open(calibration_ids_path(bundle.folder), newline="") as f:
         ids = [int(row["sample_id"]) for row in csv.DictReader(f)]
     module = module_for(bundle.network, bundle.dataset)
-    frames = np.empty((len(ids), *module.NETWORK_INPUT_SHAPE[1:]), np.float32)
+    frames = np.empty((len(ids), *module.network_input_shape(bundle.preprocessing)[1:]), np.float32)
     for k, frame in enumerate(RadialSource(sample_ids=ids)):
-        module.preprocess(frame.data, bundle.preprocessing, frames[k:k + 1])
+        # fills frames[k] in place, or returns a view of the frame when the layout is in the graph
+        frames[k:k + 1] = module.preprocess(frame.data, bundle.preprocessing, frames[k:k + 1])
     return frames
 
 

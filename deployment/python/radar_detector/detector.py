@@ -67,7 +67,8 @@ class Detector:
         self._module.validate(self.bundle)
         self._input_shape = tuple(self.bundle.input["shape"])
         self._input_dtype = np.dtype(self.bundle.input["dtype"])
-        self._tensor = np.empty(self._module.NETWORK_INPUT_SHAPE, np.float32)
+        shape = self._module.network_input_shape(self.bundle.preprocessing)
+        self._tensor = np.empty(shape, np.float32)
 
         if backend == "onnx":
             from radar_detector.backends import onnx_backend as backend_module
@@ -77,7 +78,6 @@ class Detector:
             raise BackendError(f"precision {precision!r} is not available on {backend} "
                                f"(available: {', '.join(backend_module.PRECISIONS)})")
         model = artifact_for(self.bundle, precision)
-        shape = self._module.NETWORK_INPUT_SHAPE
         if backend == "onnx":
             self._backend = backend_module.OnnxBackend(model, precision, shape, device_id, conv_algo_search)
         else:
