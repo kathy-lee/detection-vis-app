@@ -1,9 +1,62 @@
-import pytest
-
+import contextlib
 from pathlib import Path
 
-from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop
+import pytest
+
+import radar_detector
+from radar_detector.errors import EngineError
+from tools import benchmark, metrics
+from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop, settings
 from tools.evaluation import evaluation_dir, ground_truth_path
+
+ALL_FILES = {"model.onnx", "model_fp16.onnx", "model_int8.onnx"}
+
+
+def test_settings_all_available():
+    assert settings(["onnx", "tensorrt"], None, ALL_FILES) == [
+        ("onnx", "fp32"), ("onnx", "fp16"), ("tensorrt", "fp32"), ("tensorrt", "fp16"), ("tensorrt", "int8")]
+
+
+def test_settings_follow_files():
+    assert len(settings(["onnx", "tensorrt"], None, ALL_FILES - {"model_int8.onnx"})) == 4
+
+
+def test_settings_unavailable_refused():
+    with pytest.raises(SystemExit, match="onnx int8"):
+        settings(["onnx"], ["int8"], ALL_FILES)
+
+
+def test_requested_setting_without_file_refused():
+    with pytest.raises(SystemExit, match="tensorrt int8"):
+        settings(["tensorrt"], ["int8"], {"model.onnx"})
+
+
+def test_missing_engine_row_failed(monkeypatch):
+    class NoEngineDetector:
+        def __init__(self, *args, **kwargs):
+            assert kwargs.get("build_engine") is False
+            raise EngineError("no valid int8 engine")
+
+    monkeypatch.setattr(radar_detector, "Detector", NoEngineDetector)
+    monkeypatch.setattr(metrics, "GpuMemoryPeak", contextlib.nullcontext)
+    row = benchmark.run_setting("/bundle", "tensorrt", "int8", 0, 5.0, None)
+    assert row["result"] == "FAIL" and "tools.build_engine" in row["error"]
+
+
+def test_report_md_lists_failed_row_and_tensorrt_options():
+    latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}
+    passing = evaluate_row(REFERENCE, REFERENCE, drops())
+    ok = {"backend": "tensorrt", "precision": "fp32", "result": "PASS", "accuracy": passing, "latency_ms": latency,
+          "fps": 100.0, "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0, "peak_rss_mb": 1500.0, "load_s": 2.0,
+          "frames": 1035, "backend_options": {"tf32": False, "engine": "cached", "build_seconds": None}}
+    failed = {"backend": "tensorrt", "precision": "int8", "result": "FAIL",
+              "error": "no engine; run python -m tools.build_engine /b"}
+    report = {"bundle": {"network": "T_FFTRadNet", "dataset": "RADIal", "training_run": "run", "epoch": 131},
+              "reference": REFERENCE, "rate_hz": 5, "environment": {"gpu": "RTX 3090"}, "date": "2026-12-03",
+              "rows": [ok, failed]}
+    md = render_markdown(report)
+    assert "tf32=False" in md and "engine=cached" in md
+    assert any("int8" in line and "tools.build_engine" in line for line in md.splitlines())
 
 
 def test_evaluation_data_lives_beside_the_bundle():

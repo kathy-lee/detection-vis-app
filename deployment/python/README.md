@@ -125,11 +125,12 @@ times and logging them as JSON lines:
 uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
 ```
 
-Benchmark FP32 and FP16 on the test frames (refuses to run while a training run or another
-GPU job is active):
+Benchmark every backend and precision the bundle has a model file for on the test frames
+(refuses to run while a training run or another GPU job is active; TensorRT engines must be
+built first with `tools.build_engine`, a missing one gives a failed row):
 
 ```
-uv run --project deployment/python python -m tools.benchmark BUNDLE --precisions fp32,fp16
+uv run --project deployment/python python -m tools.benchmark BUNDLE [--backends onnx,tensorrt] [--precisions fp32,fp16,int8]
 ```
 
 `tools/benchmark_settings.json` holds the accuracy tolerance (default: at most 1.0 point

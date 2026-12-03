@@ -2,9 +2,13 @@
 FPS, deadline misses at the sensor rate, peak GPU and CPU memory, and accuracy against the
 bundle's reference_accuracy with pass / fail. Writes report.json and report.md.
 
-    uv run --project deployment/python python -m tools.benchmark BUNDLE --precisions fp32,fp16
+    uv run --project deployment/python python -m tools.benchmark BUNDLE [--backends onnx,tensorrt]
+        [--precisions fp32,fp16,int8]
 
-Each setting runs in its own child process, so its memory peaks are its own. Do not run it
+By default every setting the bundle has a model file for: ONNX Runtime fp32 and fp16, TensorRT
+fp32, fp16 and int8. TensorRT engines are not built here (python -m tools.build_engine first);
+a missing one gives a failed row. Each setting runs in its own child process, so its memory
+peaks are its own. Do not run it
 while a training run or another GPU job is active: the numbers would mix in that load."""
 import argparse
 import datetime
@@ -44,6 +48,30 @@ def evaluate_row(scores: dict, reference: dict, max_drop: dict) -> dict:
     return {"metrics": metrics, "pass": all(m["pass"] for m in metrics.values())}
 
 
+def settings(backends: list[str], precisions: list[str] | None, available_files: set[str]) -> list[tuple[str, str]]:
+    """(backend, precision) pairs to run, in order: a pair is available when the backend offers
+    the precision and the bundle has its model file. None means every available pair; a
+    requested pair that is not available is refused."""
+    from radar_detector.backends import onnx_backend, tensorrt_backend
+    from radar_detector.precision_artifacts import ARTIFACTS
+    offered = {"onnx": onnx_backend.PRECISIONS, "tensorrt": tensorrt_backend.PRECISIONS}
+    unknown = [b for b in backends if b not in offered]
+    if unknown:
+        raise SystemExit(f"unknown backend {', '.join(unknown)}; choose from {', '.join(offered)}")
+    chosen, missing = [], []
+    for backend in backends:
+        for precision in precisions or ARTIFACTS:
+            if precision in offered[backend] and ARTIFACTS.get(precision) in available_files:
+                chosen.append((backend, precision))
+            elif precisions is not None:
+                missing.append(f"{backend} {precision}")
+    if missing:
+        raise SystemExit(f"not available for this bundle: {', '.join(missing)} (ONNX Runtime offers "
+                         f"fp32, fp16; TensorRT fp32, fp16, int8; fp16 and int8 need their model files, "
+                         f"made with python -m tools.make_precision_models)")
+    return chosen
+
+
 def render_markdown(report: dict) -> str:
     b = report["bundle"]
     names = list(report["reference"])
@@ -56,6 +84,10 @@ def render_markdown(report: dict) -> str:
              + " | result |",
              "|---|---|" + "---|" * len(names) + "---|"]
     for row in report["rows"]:
+        if "error" in row:
+            lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join("—" for _ in names)
+                         + f" | FAIL: {row['error']} |")
+            continue
         acc = row["accuracy"]
         cells = [f"{acc['metrics'][n]['value']:.2f} ({acc['metrics'][n]['delta']:+.2f}"
                  f"{'' if acc['metrics'][n]['pass'] else ' FAIL'})" for n in names]
@@ -65,17 +97,18 @@ def render_markdown(report: dict) -> str:
               "| backend | precision | " + " | ".join(STAGES) + " | FPS | deadline misses | peak GPU MB "
               "| peak RSS MB | load s | result |",
               "|---|---|" + "---|" * (len(STAGES) + 6)]
-    for row in report["rows"]:
+    measured = [row for row in report["rows"] if "error" not in row]
+    for row in measured:
         lat = [f"{row['latency_ms'][s]['median']:.1f} / {row['latency_ms'][s]['p95']:.1f} / "
                f"{row['latency_ms'][s]['p99']:.1f}" for s in STAGES]
         lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join(lat)
                      + f" | {row['fps']:.1f} | {row['deadline_miss_rate'] * 100:.1f} % | {row['peak_gpu_mb']:.0f} "
                      f"| {row['peak_rss_mb']:.0f} | {row['load_s']:.1f} | "
                      f"{'PASS' if row['accuracy']['pass'] else 'FAIL'} |")
-    lines += ["", f"{report['rows'][0]['frames'] if report['rows'] else 0} test frames, batch size 1. "
+    lines += ["", f"{measured[0]['frames'] if measured else 0} test frames, batch size 1. "
               "Total = disk read + the library's three stages. FPS = 1000 / mean total.", "",
               "Backend options:"]
-    for row in report["rows"]:
+    for row in measured:
         options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
         lines.append(f"- {row['backend']} {row['precision']}: {options}")
     return "\n".join(lines) + "\n"
@@ -83,9 +116,10 @@ def render_markdown(report: dict) -> str:
 
 def environment() -> dict:
     import onnxruntime
+    import tensorrt
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
                          capture_output=True, text=True).stdout.strip().split("\n")[0]
-    return {"gpu": gpu, "onnxruntime": onnxruntime.__version__, "numpy": np.__version__,
+    return {"gpu": gpu, "onnxruntime": onnxruntime.__version__, "tensorrt": tensorrt.__version__, "numpy": np.__version__,
             "python": platform.python_version(), "os": platform.platform()}
 
 
@@ -110,20 +144,28 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                 limit: int | None) -> dict:
     """One setting over the test frames, in this (child) process."""
     from radar_detector import Detector
+    from radar_detector.errors import EngineError
     from tools import metrics
     from tools.scoring import radial_scores
     from tools.sources.radial_source import RadialSource
 
-    gt = np.load(ground_truth_path(bundle_dir), allow_pickle=True)
-    sample_ids = [int(s) for s in gt["sample_ids"]]
-    for sample, name in zip(sample_ids, gt["rd_files"]):
-        if name != f"fft_{sample:06d}.npy":
-            raise RuntimeError(f"ground truth lists {name} for sample {sample}; the frame source would read another file")
-    n = min(limit, len(sample_ids)) if limit else len(sample_ids)
-    times = {s: np.empty(n) for s in STAGES}
-    candidates, freespace = [], []
     with metrics.GpuMemoryPeak() as gpu:
-        detector = Detector(bundle_dir, backend=backend, precision=precision, warmup_frames=warmup_frames)
+        try:
+            # TensorRT never builds here: a build inside a timed setting would distort its load time
+            # and memory peak
+            detector = Detector(bundle_dir, backend=backend, precision=precision, warmup_frames=warmup_frames,
+                                **({"build_engine": False} if backend == "tensorrt" else {}))
+        except EngineError as e:
+            return {"backend": backend, "precision": precision, "result": "FAIL",
+                    "error": f"{e}; build it first with: python -m tools.build_engine {bundle_dir}"}
+        gt = np.load(ground_truth_path(bundle_dir), allow_pickle=True)
+        sample_ids = [int(s) for s in gt["sample_ids"]]
+        for sample, name in zip(sample_ids, gt["rd_files"]):
+            if name != f"fft_{sample:06d}.npy":
+                raise RuntimeError(f"ground truth lists {name} for sample {sample}; the frame source would read another file")
+        n = min(limit, len(sample_ids)) if limit else len(sample_ids)
+        times = {s: np.empty(n) for s in STAGES}
+        candidates, freespace = [], []
         for k, frame in zip(range(n), RadialSource(sample_ids=sample_ids[:n])):
             r = detector.detect(frame.data, frame_id=frame.frame_id, keep_candidates=True)
             t = r.stage_times
@@ -149,8 +191,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("bundle", help="bundle folder")
     parser.add_argument("--settings", default=str(SETTINGS))
-    parser.add_argument("--backend", default="onnx")
-    parser.add_argument("--precisions", default="fp32,fp16")
+    parser.add_argument("--backends", default="onnx,tensorrt", help="comma-separated, from onnx,tensorrt")
+    parser.add_argument("--precisions", help="comma-separated, from fp32,fp16,int8 (default: every precision "
+                                             "each backend offers and the bundle has a file for)")
     parser.add_argument("--max-drop", type=float, help="allowed drop per metric, overriding the settings file")
     parser.add_argument("--rate-hz", type=float, help="sensor rate for the deadline (default from settings)")
     parser.add_argument("--limit", type=int, help="score only the first N test frames (accuracy then not comparable)")
@@ -168,20 +211,26 @@ def main():
     if busy and not args.force:
         sys.exit("machine busy, timings would be distorted:\n  " + "\n  ".join(busy) + "\n(--force to run anyway)")
 
-    settings = json.loads(Path(args.settings).read_text())
-    rate_hz = args.rate_hz or settings["rate_hz"]
-    max_drop = resolve_max_drop(settings, bundle.network, bundle.dataset, list(reference), args.max_drop)
+    chosen = settings(args.backends.split(","), args.precisions.split(",") if args.precisions else None,
+                      set(bundle.raw["files"]))
+    config = json.loads(Path(args.settings).read_text())
+    rate_hz = args.rate_hz or config["rate_hz"]
+    max_drop = resolve_max_drop(config, bundle.network, bundle.dataset, list(reference), args.max_drop)
     rows = []
     context = multiprocessing.get_context("spawn")
-    for precision in args.precisions.split(","):
-        print(f"{datetime.datetime.now():%H:%M:%S} {args.backend} {precision} ...", flush=True)
+    for backend, precision in chosen:
+        print(f"{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
         with context.Pool(1) as pool:
-            row = pool.apply(_child, ((str(bundle.folder), args.backend, precision,
-                                       settings.get("warmup_frames", 10), rate_hz, args.limit),))
-        row["accuracy"] = evaluate_row(row.pop("scores"), reference, max_drop)
+            row = pool.apply(_child, ((str(bundle.folder), backend, precision,
+                                       config.get("warmup_frames", 10), rate_hz, args.limit),))
         rows.append(row)
+        if "error" in row:
+            print(f"  FAIL: {row['error']}", flush=True)
+            continue
+        row["accuracy"] = evaluate_row(row.pop("scores"), reference, max_drop)
+        row["result"] = "PASS" if row["accuracy"]["pass"] else "FAIL"
         print(f"  total median {row['latency_ms']['total']['median']:.1f} ms, {row['fps']:.1f} FPS, "
-              f"{'PASS' if row['accuracy']['pass'] else 'FAIL'}", flush=True)
+              f"{row['result']}", flush=True)
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp
