@@ -1,0 +1,146 @@
+import json
+
+import numpy as np
+import pytest
+
+from radar_detector.backends import tensorrt_backend
+from radar_detector.backends.onnx_backend import OnnxBackend
+from radar_detector.backends.tensorrt_backend import TensorRTBackend
+from radar_detector.errors import EngineError
+from tests.helpers import DATA, conv2d_numpy, tiny_conv_model
+
+TWO_CONV_SHAPE = (1, 16, 8, 8)
+SOURCE = "b" * 64
+
+
+def frame(shape=(1, 1, 8, 8)):
+    return np.random.default_rng(1).random(shape, dtype=np.float32)
+
+
+def backend(path, precision, cache, shape=TWO_CONV_SHAPE, **kwargs):
+    return TensorRTBackend(path, SOURCE, cache, precision, shape, **kwargs)
+
+
+@pytest.fixture
+def fp32_reference():
+    return OnnxBackend(DATA / "tiny_fp32.onnx", "fp32", TWO_CONV_SHAPE).run(frame(TWO_CONV_SHAPE))["output"].copy()
+
+
+@pytest.mark.gpu
+def test_fp32_matches_numpy_conv(tmp_path):
+    path, weight, bias = tiny_conv_model(tmp_path / "tiny.onnx")
+    out = backend(path, "fp32", tmp_path / "cache", (1, 1, 8, 8)).run(frame())
+    assert np.abs(out["detection"] - conv2d_numpy(frame(), weight, bias)).max() <= 1e-4
+
+
+@pytest.mark.gpu
+def test_fp16_artifact_close_and_finite(tmp_path, fp32_reference):
+    out = backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path)
+    result = out.run(frame(TWO_CONV_SHAPE))["output"]
+    assert result.dtype == np.float32 and np.isfinite(result).all()
+    np.testing.assert_allclose(result, fp32_reference, rtol=1e-2, atol=1e-2)
+
+
+@pytest.mark.gpu
+def test_int8_artifact_runs_close(tmp_path, fp32_reference):
+    result = backend(DATA / "tiny_int8.onnx", "int8", tmp_path).run(frame(TWO_CONV_SHAPE))["output"]
+    assert np.isfinite(result).all()
+    assert np.abs(result - fp32_reference).max() / np.abs(fp32_reference).max() <= 0.05
+
+
+@pytest.mark.gpu
+def test_second_backend_uses_cache(tmp_path):
+    first = backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path)
+    assert first.options["engine"] == "built"
+    built = json.loads((tmp_path / "fp16.engine.json").read_text())["build_date"]
+    first.close()
+    second = backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path, build=False)
+    assert second.options["engine"] == "cached"
+    assert json.loads((tmp_path / "fp16.engine.json").read_text())["build_date"] == built
+
+
+@pytest.mark.gpu
+def test_no_build_refuses_missing_engine(tmp_path):
+    with pytest.raises(EngineError, match="fp16"):
+        backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path, build=False)
+
+
+@pytest.mark.gpu
+def test_outputs_are_reused_buffers(tmp_path):
+    trt_backend = backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
+    first, second = trt_backend.run(frame(TWO_CONV_SHAPE)), trt_backend.run(frame(TWO_CONV_SHAPE))
+    assert all(first[k] is second[k] for k in first)
+
+
+@pytest.mark.gpu
+def test_outputs_readable_after_close(tmp_path):
+    trt_backend = backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
+    out = trt_backend.run(frame(TWO_CONV_SHAPE))
+    expected = out["output"].copy()
+    trt_backend.close()
+    np.testing.assert_array_equal(out["output"], expected)
+
+
+class RecordingConfig:
+    """Stands in for tensorrt.IBuilderConfig and keeps which flags were set and cleared."""
+
+    def __init__(self):
+        self.set, self.cleared = [], []
+
+    def set_flag(self, flag):
+        self.set.append(flag)
+
+    def clear_flag(self, flag):
+        self.cleared.append(flag)
+
+    def set_memory_pool_limit(self, *args):
+        pass
+
+
+class RecordingBuilder:
+    config = None
+
+    def __init__(self, logger):
+        pass
+
+    def create_network(self, flags):
+        RecordingBuilder.network_flags = flags
+        return object()
+
+    def create_builder_config(self):
+        RecordingBuilder.config = RecordingConfig()
+        return RecordingBuilder.config
+
+    def build_serialized_network(self, network, config):
+        return None
+
+
+class AcceptingParser:
+    num_errors = 0
+
+    def __init__(self, network, logger):
+        pass
+
+    def parse(self, data):
+        return True
+
+
+def test_tf32_off(tmp_path, monkeypatch):
+    path, _, _ = tiny_conv_model(tmp_path / "tiny.onnx")
+    monkeypatch.setattr(tensorrt_backend.trt, "Builder", RecordingBuilder)
+    monkeypatch.setattr(tensorrt_backend.trt, "OnnxParser", AcceptingParser)
+    monkeypatch.setattr(tensorrt_backend, "current_environment",
+                        lambda device_id: {"gpu": "g", "compute_capability": "8.6", "tensorrt": "t",
+                                           "cuda_runtime": "c"})
+    with pytest.raises(EngineError, match="build"):
+        backend(path, "fp32", tmp_path / "cache", (1, 1, 8, 8))
+    trt = tensorrt_backend.trt
+    assert trt.BuilderFlag.TF32 in RecordingBuilder.config.cleared
+    assert trt.BuilderFlag.TF32 not in RecordingBuilder.config.set
+    assert RecordingBuilder.network_flags & (1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
+
+
+def test_unknown_precision_refused(tmp_path):
+    from radar_detector.errors import BackendError
+    with pytest.raises(BackendError, match="fp8"):
+        backend(DATA / "tiny_fp32.onnx", "fp8", tmp_path)

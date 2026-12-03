@@ -1,7 +1,9 @@
 """ONNX Runtime on the GPU (CUDA execution provider), FP32 or FP16.
 
-FP16 is made at load time from the bundle's one FP32 model.onnx, keeping the graph's input
-and outputs in FP32, so the pre- and post-processing are the same for both precisions.
+onnx_path is the bundle's file for the precision (model.onnx or model_fp16.onnx, see
+precision_artifacts), run as given, so ONNX Runtime and TensorRT run the same graph. Both keep
+the graph's input and outputs in FP32, so the pre- and post-processing are the same for both
+precisions.
 Outputs land in host buffers allocated once and reused by every run(): the time of run()
 includes the copies to and from the GPU, and it returns only when the results are on the
 host."""
@@ -53,9 +55,6 @@ class OnnxBackend:
         # matrix products with 10-bit mantissas, and "fp32" would not mean FP32.
         self.options = {"device_id": device_id, "use_tf32": 0, "cudnn_conv_algo_search": conv_algo_search}
         model = onnx.load(str(onnx_path))
-        if precision == "fp16":
-            from onnxconverter_common import float16
-            model = float16.convert_float_to_float16(model, keep_io_types=True)
         self.input_name = model.graph.input[0].name
         self.output_names = [o.name for o in model.graph.output]
         output_shapes = [_shape(o) for o in model.graph.output]

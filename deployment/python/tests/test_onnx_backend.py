@@ -4,7 +4,9 @@ import pytest
 from radar_detector.backends import onnx_backend
 from radar_detector.backends.onnx_backend import OnnxBackend
 from radar_detector.errors import BackendError
-from tests.helpers import conv2d_numpy, tiny_conv_model
+from tests.helpers import DATA, conv2d_numpy, tiny_conv_model
+
+TWO_CONV_SHAPE = (1, 16, 8, 8)
 
 
 @pytest.fixture
@@ -24,12 +26,26 @@ def test_fp32_matches_numpy_conv(tiny):
 
 
 @pytest.mark.gpu
-def test_fp16_close_and_finite(tiny):
-    path, _, _ = tiny
-    fp32 = OnnxBackend(path, "fp32", (1, 1, 8, 8)).run(frame())["detection"].copy()
-    fp16 = OnnxBackend(path, "fp16", (1, 1, 8, 8)).run(frame())
-    assert fp16["detection"].dtype == np.float32 and np.isfinite(fp16["detection"]).all()
-    np.testing.assert_allclose(fp16["detection"], fp32, rtol=1e-2, atol=1e-2)
+def test_fp16_close_and_finite():
+    x = np.random.default_rng(1).random(TWO_CONV_SHAPE, dtype=np.float32)
+    fp32 = OnnxBackend(DATA / "tiny_fp32.onnx", "fp32", TWO_CONV_SHAPE).run(x)["output"].copy()
+    fp16 = OnnxBackend(DATA / "tiny_fp16.onnx", "fp16", TWO_CONV_SHAPE).run(x)
+    assert fp16["output"].dtype == np.float32 and np.isfinite(fp16["output"]).all()
+    np.testing.assert_allclose(fp16["output"], fp32, rtol=1e-2, atol=1e-2)
+
+
+def test_fp16_loads_given_file_without_conversion(recording, monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+
+    def refusing_import(name, *args, **kwargs):
+        if name.startswith("onnxconverter_common"):
+            raise AssertionError("the FP16 file must be loaded as given, not converted")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", refusing_import)
+    backend = OnnxBackend(DATA / "tiny_fp16.onnx", "fp16", TWO_CONV_SHAPE)
+    assert backend.output_names == ["output"]
 
 
 @pytest.mark.gpu

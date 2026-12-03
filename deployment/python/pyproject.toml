@@ -9,7 +9,6 @@ dependencies = [
     # CUDA 13 build; the extras bring CUDA and cuDNN 9 as pip packages, so no system install
     # is needed. Driver 580 (CUDA 13.0) on this PC.
     "onnxruntime-gpu[cuda,cudnn]==1.32.0",
-    "onnxconverter-common",
     "jsonschema",
     "tensorrt-cu13==11.5.0.63",
     "cuda-python>=13.5.0",

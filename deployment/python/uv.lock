@@ -503,21 +503,6 @@ wheels = [
 ]
 
 [[package]]
-name = "onnxconverter-common"
-version = "1.16.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "onnx" },
-    { name = "packaging" },
-    { name = "protobuf" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/67/8dca1868a6e226f8d3f7d666cb6a48b79a60aad5267b16b24627cd8d9eb8/onnxconverter_common-1.16.0-py2.py3-none-any.whl", hash = "sha256:df39ee96f17fff119dff10dd245467651b60b9e8a96020eb93402239794852f7", size = 89511, upload-time = "2025-08-28T19:37:46.988Z" },
-]
-
-[[package]]
 name = "onnxruntime-gpu"
 version = "1.32.0"
 source = { registry = "https://pypi.org/simple" }
@@ -626,7 +611,6 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnx" },
-    { name = "onnxconverter-common" },
     { name = "onnxruntime-gpu", extra = ["cuda", "cudnn"] },
     { name = "tensorrt-cu13" },
 ]
@@ -643,7 +627,6 @@ requires-dist = [
     { name = "jsonschema" },
     { name = "numpy" },
     { name = "onnx" },
-    { name = "onnxconverter-common" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.32.0" },
     { name = "tensorrt-cu13", specifier = "==11.5.0.63" },
 ]

@@ -1,8 +1,46 @@
 """Small ONNX models built in the tests, so the backend and the Detector can be tested
-without an exported network."""
+without an exported network.
+
+tests/data/ holds a two-convolution model (tiny_fp32.onnx, input and output (1, 16, 8, 8)) and
+its FP16 and INT8 versions, made once with deployment/modelopt/make_test_models.py so these tests
+never need the ModelOpt environment."""
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
+
+DATA = Path(__file__).resolve().parent / "data"
+PRECISION_FILES = {"fp16": "model_fp16.onnx", "int8": "model_int8.onnx"}
+
+
+def _sha256(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def tiny_bundle(tmp_path, fp32_model, fp16_model=None, int8_model=None) -> Path:
+    """A minimal valid bundle in tmp_path/bundle holding copies of the given models, each
+    listed under files with its checksum and, for fp16 and int8, a precision record."""
+    from tests.test_bundle import minimal_bundle_json
+    folder = Path(tmp_path) / "bundle"
+    folder.mkdir()
+    shutil.copy(fp32_model, folder / "model.onnx")
+    source = _sha256(folder / "model.onnx")
+    data = minimal_bundle_json(source)
+    for precision, model in (("fp16", fp16_model), ("int8", int8_model)):
+        if model is None:
+            continue
+        name = PRECISION_FILES[precision]
+        shutil.copy(model, folder / name)
+        data["files"][name] = {"sha256": _sha256(folder / name)}
+        data["precision"]["artifacts"][precision] = {
+            "file": name, "source_sha256": source, "tool": "test", "tool_version": "0", "settings": {},
+            "fp32_nodes": [], "measured": {}, "calibration_frames": 16, "date": "2026-12-03T12:00:00"}
+    (folder / "bundle.json").write_text(json.dumps(data))
+    return folder
 
 
 def tiny_conv_model(path, seed=0):
