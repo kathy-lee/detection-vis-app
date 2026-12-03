@@ -72,6 +72,14 @@ def settings(backends: list[str], precisions: list[str] | None, available_files:
     return chosen
 
 
+def report_bundle(bundle) -> dict:
+    """What the report says about the bundle it measured. files, with each file's sha256, lets a
+    release check that the report belongs to exactly the model files it ships."""
+    return {"network": bundle.network, "dataset": bundle.dataset,
+            "training_run": bundle.provenance["training_run"], "epoch": bundle.provenance["checkpoint"]["epoch"],
+            "files": bundle.raw["files"]}
+
+
 def render_markdown(report: dict) -> str:
     b = report["bundle"]
     names = list(report["reference"])
@@ -245,10 +253,7 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp
     out.mkdir(parents=True, exist_ok=True)
-    report = {"bundle": {"network": bundle.network, "dataset": bundle.dataset,
-                         "training_run": bundle.provenance["training_run"],
-                         "epoch": bundle.provenance["checkpoint"]["epoch"]},
-              "reference": reference, "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
+    report = {"bundle": report_bundle(bundle), "reference": reference, "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
               "environment": environment(), "read_ahead": args.read_ahead, "date": stamp, "rows": rows}
     (out / "report.json").write_text(json.dumps(report, indent=2))
     (out / "report.md").write_text(render_markdown(report))

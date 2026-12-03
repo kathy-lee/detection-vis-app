@@ -97,6 +97,15 @@ def test_cli_max_drop_overrides_settings():
     assert max_drop == {"AP": 0.5, "AR": 0.5, "freespace_mIoU": 0.5}
 
 
+def test_report_records_bundle_files(tmp_path):
+    from radar_detector.bundle import load_bundle
+    from tests.helpers import DATA, tiny_bundle
+    bundle = load_bundle(tiny_bundle(tmp_path, DATA / "tiny_fp32.onnx", DATA / "tiny_fp16.onnx"))
+    header = benchmark.report_bundle(bundle)
+    assert header["files"] == bundle.raw["files"] and set(header["files"]) == {"model.onnx", "model_fp16.onnx"}
+    assert header["training_run"] == "run" and header["epoch"] == 1
+
+
 def test_report_has_wait_stage():
     assert benchmark.STAGES.index("wait") < benchmark.STAGES.index("total")
     latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}

@@ -149,6 +149,16 @@ reports `read` (the disk time) and `wait` (the time the processing waited for th
 the total is wait + the library's three stages. With `--read-ahead 0` the wait equals the
 read, as before.
 
+Make a release: the library wheel, the bundle as delivered (without its engine cache), the
+benchmark report that accepted it, the environment record and release notes, in one folder
+under `MODEL_ROOTDIR/releases`. It first runs both test suites and refuses when they fail,
+when the report was measured on other model files than the bundle holds (benchmark again
+after remaking a model file), or when no setting passes the accuracy tolerance:
+
+```
+cd deployment/python && uv run python -m tools.release BUNDLE [--report PATH] [--out DIR]
+```
+
 ## Tests
 
 The library suite from `deployment/python`, the equivalence tests (which need PyTorch and the
