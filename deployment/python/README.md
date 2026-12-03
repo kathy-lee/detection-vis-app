@@ -95,34 +95,39 @@ version, the schema and every file's checksum before it runs anything.
 
 ## Commands
 
-All from the repository root. Data locations come from the repository's `.env`.
+Data locations come from the repository's `.env`. The tools are not part of the installed
+package (the wheel holds `radar_detector` only), so they run from `deployment/python`, where
+Python finds the `tools` folder; only the export runs from the repository root.
 
-Export a training run (app `.venv`; the reference evaluation runs the 1035 test frames on
-the GPU):
+Export a training run (repository root, app `.venv`; the reference evaluation runs the 1035
+test frames on the GPU; `--input-transform graph` puts the input layout and normalisation
+inside `model.onnx` instead of the library's NumPy preprocessing):
 
 ```
 .venv/bin/python deployment/python/tools/export.py T_FFTRadNet_RADIal_Nov-24-2026_22:01:40 --epoch 131
 ```
+
+The other commands, from `deployment/python`:
 
 Make the FP16 and INT8 model files and record them in `bundle.json` (runs NVIDIA Model
 Optimizer (ModelOpt) in the `deployment/modelopt` environment, on the 256 calibration frames;
 needs the GPU and the RADIal data):
 
 ```
-uv run --project deployment/python python -m tools.make_precision_models BUNDLE
+cd deployment/python && uv run python -m tools.make_precision_models BUNDLE
 ```
 
 Build the TensorRT engines ahead of time (every precision the bundle has a file for):
 
 ```
-uv run --project deployment/python python -m tools.build_engine BUNDLE [--precisions fp32,fp16,int8]
+cd deployment/python && uv run python -m tools.build_engine BUNDLE [--precisions fp32,fp16,int8]
 ```
 
 Replay a RADIal sequence at the radar's 5 frames per second, printing detections and stage
 times and logging them as JSON lines:
 
 ```
-uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
+cd deployment/python && uv run python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
 ```
 
 Benchmark every backend and precision the bundle has a model file for on the test frames
@@ -130,7 +135,7 @@ Benchmark every backend and precision the bundle has a model file for on the tes
 built first with `tools.build_engine`, a missing one gives a failed row):
 
 ```
-uv run --project deployment/python python -m tools.benchmark BUNDLE [--backends onnx,tensorrt] [--precisions fp32,fp16,int8]
+cd deployment/python && uv run python -m tools.benchmark BUNDLE [--backends onnx,tensorrt] [--precisions fp32,fp16,int8]
 ```
 
 `tools/benchmark_settings.json` holds the accuracy tolerance (default: at most 1.0 point
@@ -146,8 +151,11 @@ read, as before.
 
 ## Tests
 
+The library suite from `deployment/python`, the equivalence tests (which need PyTorch and the
+training code) from the repository root in the app `.venv`:
+
 ```
-uv run --project deployment/python pytest deployment/python/tests --ignore=deployment/python/tests/equivalence -q
+cd deployment/python && uv run pytest tests --ignore=tests/equivalence -q
 PYTHONPATH=deployment/python .venv/bin/python -m pytest deployment/python/tests/equivalence -q
 ```
 

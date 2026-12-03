@@ -2,7 +2,7 @@
 FPS, deadline misses at the sensor rate, peak GPU and CPU memory, and accuracy against the
 bundle's reference_accuracy with pass / fail. Writes report.json and report.md.
 
-    uv run --project deployment/python python -m tools.benchmark BUNDLE [--backends onnx,tensorrt]
+    cd deployment/python && uv run python -m tools.benchmark BUNDLE [--backends onnx,tensorrt]
         [--precisions fp32,fp16,int8]
 
 By default every setting the bundle has a model file for: ONNX Runtime fp32 and fp16, TensorRT

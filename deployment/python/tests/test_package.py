@@ -1,4 +1,6 @@
 import ast
+import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -47,6 +49,24 @@ def test_errors_share_a_base():
 def test_engine_error_is_a_radar_detector_error():
     from radar_detector import EngineError, RadarDetectorError
     assert issubclass(EngineError, RadarDetectorError)
+
+
+def wheel_files(wheel: Path) -> list[str]:
+    with zipfile.ZipFile(wheel) as z:
+        return z.namelist()
+
+
+@pytest.mark.slow
+def test_wheel_holds_only_radar_detector(tmp_path):
+    # source archive first, then the wheel from it: a wheel built straight from the folder would
+    # also take whatever a stale build/ directory still holds
+    subprocess.run(["uv", "build", "--out-dir", str(tmp_path)], cwd=DEPLOY_DIR / "python",
+                   check=True, capture_output=True)
+    (wheel,) = tmp_path.glob("*.whl")
+    files = wheel_files(wheel)
+    stray = [f for f in files if not f.startswith("radar_detector/") and ".dist-info/" not in f]
+    assert not stray, stray
+    assert "radar_detector/bundle_schema.json" in files
 
 
 @pytest.mark.gpu

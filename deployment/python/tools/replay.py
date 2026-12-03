@@ -1,7 +1,7 @@
 """Replay a recorded RADIal sequence through a bundle, at a given frame rate or as fast as
 possible; print each frame's detections and stage times, and log them as JSON lines.
 
-    uv run --project deployment/python python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
+    cd deployment/python && uv run python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
 
 The replay starts when the first frame has been read; frame k is started no earlier than
 start + k / fps. A frame that starts after its slot is marked late; no frame is skipped."""

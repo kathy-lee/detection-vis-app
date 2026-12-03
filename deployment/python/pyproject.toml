@@ -23,7 +23,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["radar_detector", "radar_detector.networks", "radar_detector.networks.t_fftradnet",
-            "radar_detector.backends", "tools", "tools.sources"]
+            "radar_detector.backends"]
 
 [tool.setuptools.package-data]
 radar_detector = ["bundle_schema.json"]
@@ -32,4 +32,5 @@ radar_detector = ["bundle_schema.json"]
 markers = [
     "gpu: needs the ONNX Runtime CUDA provider",
     "dataset: needs DATASET_ROOTDIR and the RADIal data",
+    "slow: builds the wheel",
 ]
