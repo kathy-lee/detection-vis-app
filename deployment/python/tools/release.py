@@ -50,6 +50,9 @@ def check_report(bundle, report: dict) -> list[str]:
             problems.append(f"{name} has changed since the report was measured "
                             f"(report {recorded[name].get('sha256', '?')[:12]}, bundle {entry['sha256'][:12]}); "
                             "benchmark this bundle again")
+    if report.get("limit"):
+        problems.append(f"the report scored only the first {report['limit']} test frames (--limit), so its "
+                        "accuracy is not comparable with the reference; benchmark without --limit")
     if not any(row.get("result") == "PASS" for row in report.get("rows", [])):
         problems.append("no setting in the report has result PASS, so there is nothing to recommend")
     return problems

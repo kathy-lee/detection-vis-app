@@ -43,6 +43,42 @@ def test_missing_engine_row_failed(monkeypatch):
     assert row["result"] == "FAIL" and "tools.build_engine" in row["error"]
 
 
+def test_frames_closed_when_detection_fails(tmp_path, monkeypatch):
+    import numpy as np
+    from radar_detector.errors import BackendError
+    from tools.sources import read_ahead
+    from tools.sources.radial_source import Frame
+
+    bundle = tmp_path / "bundle"
+    evaluation_dir(bundle).mkdir(parents=True)
+    np.savez(ground_truth_path(bundle), sample_ids=np.array([1, 2]),
+             rd_files=np.array(["fft_000001.npy", "fft_000002.npy"]))
+    closed = []
+
+    def frames(source, depth):
+        try:
+            for sample in source.sample_ids:
+                yield Frame(frame_id=sample, timestamp=None, data=np.zeros(1), read_s=0.001)
+        finally:
+            closed.append(True)
+
+    class FailingDetector:
+        load_seconds, backend_options = 0.0, {}
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def detect(self, *args, **kwargs):
+            raise BackendError("non-finite values in network output 'detection'")
+
+    monkeypatch.setattr(read_ahead, "read_ahead", frames)
+    monkeypatch.setattr(radar_detector, "Detector", FailingDetector)
+    monkeypatch.setattr(metrics, "GpuMemoryPeak", contextlib.nullcontext)
+    with pytest.raises(BackendError):
+        benchmark.run_setting(str(bundle), "onnx", "fp32", 0, 5.0, None)
+    assert closed == [True]
+
+
 def test_report_md_lists_failed_row_and_tensorrt_options():
     latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}
     passing = evaluate_row(REFERENCE, REFERENCE, drops())

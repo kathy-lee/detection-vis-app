@@ -91,6 +91,13 @@ def test_report_without_file_list_refused(bundle_dir):
     assert any("model.onnx" in p for p in release.check_report(bundle, report))
 
 
+def test_limited_report_refused(bundle_dir):
+    bundle = load_bundle(bundle_dir)
+    report = report_for(bundle)
+    report["limit"] = 50
+    assert any("--limit" in p for p in release.check_report(bundle, report))
+
+
 def test_no_passing_setting_refused(bundle_dir):
     bundle = load_bundle(bundle_dir)
     report = report_for(bundle, [row("tensorrt", "int8", 24.6, {"AP": -5.52, "AR": -4.71, "freespace_mIoU": -7.9})])
