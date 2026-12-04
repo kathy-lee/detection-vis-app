@@ -159,6 +159,7 @@ def previous_release(out_root: Path) -> dict | None:
 
 def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> Path:
     from radar_detector.bundle import load_bundle
+    # 1. the report must have measured exactly this bundle's model files, and something must pass
     bundle = load_bundle(bundle_dir)
     report_path, out_root = Path(report_path), Path(out_root)
     report = json.loads(report_path.read_text())
@@ -168,6 +169,8 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
         problems.append(f"{report_md} is missing")
     if problems:
         raise SystemExit("release refused:\n  " + "\n  ".join(problems))
+    
+    # 2. the regression check: the library suite, then the equivalence suite
     if run_tests and run_test_suites() != 0:
         raise SystemExit("release refused: the test suites failed")
 
@@ -176,8 +179,10 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
     name = f"radar_detector-{version}_{bundle.provenance['training_run']}_{now:%Y-%m-%d_%H-%M-%S}"
     out_root.mkdir(parents=True, exist_ok=True)
     previous = previous_release(out_root)
+    # everything goes into a temporary folder, renamed at the end, so a failure leaves no release
     tmp = out_root / f"{name}.tmp-{os.getpid()}"
     try:
+        # 3. the wheel, refused if it holds anything but radar_detector
         (tmp / "library").mkdir(parents=True)
         with tempfile.TemporaryDirectory() as build_dir:
             wheel = build_wheel(Path(build_dir))
@@ -185,6 +190,9 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
             if stray:
                 raise SystemExit("release refused: the wheel holds files outside radar_detector: " + ", ".join(stray))
             shutil.copy2(wheel, tmp / "library" / wheel.name)
+        
+        # 4. the bundle as delivered (no engine cache), the acceptance report, the environment
+        # record, the release notes and release.json, which the next release compares against
         (tmp / "bundle").mkdir()
         for file in ["bundle.json", *bundle.raw["files"]]:
             shutil.copy2(bundle.folder / file, tmp / "bundle" / file)

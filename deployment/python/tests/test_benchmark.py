@@ -106,6 +106,14 @@ def test_report_records_bundle_files(tmp_path):
     assert header["training_run"] == "run" and header["epoch"] == 1
 
 
+@pytest.mark.gpu
+def test_environment_lists_cuda_runtime_and_cudnn():
+    import re
+    env = benchmark.environment()
+    assert re.fullmatch(r"\d+\.\d+", env["cuda_runtime"])
+    assert re.fullmatch(r"\d+(\.\d+)+", env["cudnn"])
+
+
 def test_report_has_wait_stage():
     assert benchmark.STAGES.index("wait") < benchmark.STAGES.index("total")
     latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}

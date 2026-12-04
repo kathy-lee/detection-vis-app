@@ -129,10 +129,21 @@ def render_markdown(report: dict) -> str:
 def environment() -> dict:
     import onnxruntime
     import tensorrt
+    from radar_detector.backends.engine_cache import current_environment
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
                          capture_output=True, text=True).stdout.strip().split("\n")[0]
-    return {"gpu": gpu, "onnxruntime": onnxruntime.__version__, "tensorrt": tensorrt.__version__, "numpy": np.__version__,
+    return {"gpu": gpu, "cuda_runtime": current_environment(0)["cuda_runtime"], "cudnn": cudnn_version(),
+            "onnxruntime": onnxruntime.__version__, "tensorrt": tensorrt.__version__, "numpy": np.__version__,
             "python": platform.python_version(), "os": platform.platform()}
+
+
+def cudnn_version() -> str | None:
+    """The cuDNN that ONNX Runtime loads: the nvidia-cudnn pip package its CUDA extras install."""
+    import importlib.metadata
+    for dist in importlib.metadata.distributions():
+        if (dist.metadata["Name"] or "").lower().startswith("nvidia-cudnn"):
+            return dist.version
+    return None
 
 
 def machine_busy() -> list:
