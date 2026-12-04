@@ -99,14 +99,17 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     from detection_vis_backend.train.inference_cost import DetectionMapPipeline
     from radar_detector import Detector
     from radar_detector.networks.t_fftradnet import radial
-    from tools.export import build_network
+    from tools.export import STATISTICS, build_network
+    from tools.export_transforms.t_fftradnet_radial import with_input_transform
     from detection_vis_backend.train.inference_cost import find_checkpoint
     import json
 
     run_dir, folder = exported
     info = json.loads((run_dir / "train_info.txt").read_text())
     net, _ = build_network(info["model_config"], find_checkpoint(str(run_dir), 131))
-    net = net.cuda()
+    # the default export holds the input layout and normalisation; the PyTorch side gets the same
+    stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]
+    net = with_input_transform(net, stats, layout=True).eval().cuda()
     # compare true FP32 on both sides: PyTorch's cuDNN convolutions default to TF32 on Ampere
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -114,12 +117,12 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     from tools.evaluation import ground_truth_path
     gt = np.load(ground_truth_path(folder), allow_pickle=True)
     root = Path(os.environ["DATASET_ROOTDIR"]) / "radial" / "RADIal-labeled" / "radar_FFT"
-    tensor = np.empty(radial.NETWORK_INPUT_SHAPE, np.float32)
+    assert detector.bundle.preprocessing["in_graph"] == ["layout", "normalize"]
     pipeline = DetectionMapPipeline()
     for k in (0, 400, 1000):
         frame = np.load(root / gt["rd_files"][k])
         result = detector.detect(frame, frame_id=k, keep_candidates=True)
-        radial.preprocess(frame, detector.bundle.preprocessing, tensor)
+        tensor = radial.preprocess(frame, detector.bundle.preprocessing, None)
         with torch.no_grad():
             out = net(torch.from_numpy(tensor).cuda())
         onnx_out = detector._backend.run(tensor)

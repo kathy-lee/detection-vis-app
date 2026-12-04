@@ -93,6 +93,12 @@ MODEL_ROOTDIR/bundles/                     # not in git
 `deployment/bundle_schema.json` defines `bundle.json`; the library checks the format
 version, the schema and every file's checksum before it runs anything.
 
+`preprocessing.in_graph` says which input steps the model does itself: `["layout",
+"normalize"]` (the default export: the model takes the stored frame as a float32 view),
+`["normalize"]`, or `[]` (the library does both and `preprocessing` holds `input_mean` and
+`input_std`). Those constants appear only when the normalisation is not in the graph, so it
+is never applied twice.
+
 ## Commands
 
 Data locations come from the repository's `.env`. The tools are not part of the installed
@@ -100,8 +106,11 @@ package (the wheel holds `radar_detector` only), so they run from `deployment/py
 Python finds the `tools` folder; only the export runs from the repository root.
 
 Export a training run (repository root, app `.venv`; the reference evaluation runs the 1035
-test frames on the GPU; `--input-transform graph` puts the input layout and normalisation
-inside `model.onnx` instead of the library's NumPy preprocessing):
+test frames on the GPU). By default the input layout and normalisation are exported inside
+`model.onnx`, which then takes the stored frame as a float32 view, so the library's
+preprocessing only checks the frame and hands it over: on the RTX 3090 PC this cut TensorRT
+FP16's preprocess + inference from 18.4 to 7.2 ms median at equal accuracy.
+`--input-transform numpy` keeps both in the library's NumPy preprocessing instead:
 
 ```
 .venv/bin/python deployment/python/tools/export.py T_FFTRadNet_RADIal_Nov-24-2026_22:01:40 --epoch 131
