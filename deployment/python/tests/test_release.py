@@ -73,6 +73,17 @@ def no_side_effects(monkeypatch):
     monkeypatch.setattr(release, "build_wheel", fake_wheel(GOOD_WHEEL))
     monkeypatch.setattr(release, "environment", lambda: {"gpu": "RTX 3090"})
     monkeypatch.setattr(release, "run_test_suites", lambda: 0)
+    monkeypatch.setattr(release, "pinned_requirements", lambda: ["nvidia-cudnn-cu13==9.28.1.4", "numpy==2.5.5"])
+
+
+def test_pinned_requirements_follow_extras_and_skip_dev_tools():
+    import importlib.metadata
+    pins = release.pinned_requirements()
+    assert "onnxruntime-gpu==1.32.0" in pins
+    assert f"nvidia-cudnn-cu13=={importlib.metadata.version('nvidia-cudnn-cu13')}" in pins
+    names = [p.split("==")[0] for p in pins]
+    assert "radar-detector" not in names and "pytest" not in names and "nvidia-ml-py" not in names
+    assert names == sorted(names) and len(names) == len(set(names))
 
 
 def test_report_for_other_model_refused(bundle_dir):
@@ -126,7 +137,9 @@ def test_release_layout(bundle_dir, tmp_path, no_side_effects):
     folder = release.make_release(bundle_dir, write_report(tmp_path, report_for(load_bundle(bundle_dir))), out_root)
     assert folder.parent == out_root and folder.name.startswith("radar_detector-0.1.0_run_")
     files = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
-    assert files == sorted(["library/radar_detector-0.1.0-py3-none-any.whl", "bundle/bundle.json",
+    assert (folder / "library" / "constraints.txt").read_text() == "nvidia-cudnn-cu13==9.28.1.4\nnumpy==2.5.5\n"
+    assert files == sorted(["library/radar_detector-0.1.0-py3-none-any.whl", "library/constraints.txt",
+                            "bundle/bundle.json",
                             "bundle/model.onnx", "bundle/model_fp16.onnx", "acceptance/report.json",
                             "acceptance/report.md", "environment.json", "RELEASE_NOTES.md", "release.json"])
     assert (folder / "bundle" / "bundle.json").read_bytes() == (bundle_dir / "bundle.json").read_bytes()
@@ -146,6 +159,8 @@ def test_notes_recommend_only_passing_rows_and_list_limits(bundle_dir):
     assert "tensorrt int8: AP -5.52, AR -4.71, freespace_mIoU -7.90 (tolerance 1.0)" in limits
     assert "tensorrt fp32" in limits and "no valid fp32 engine" in limits
     assert "first release" in notes
+    install = notes.split("## Install")[1].split("## Recommended settings")[0]
+    assert "-c library/constraints.txt" in install
     assert bundle.raw["files"]["model.onnx"]["sha256"][:12] in notes
 
 

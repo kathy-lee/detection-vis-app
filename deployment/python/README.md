@@ -168,6 +168,12 @@ after remaking a model file), or when no setting passes the accuracy tolerance:
 cd deployment/python && uv run python -m tools.release BUNDLE [--report PATH] [--out DIR]
 ```
 
+Next to the wheel, `library/constraints.txt` lists the exact versions of every package the
+library pulls in, as installed when the release was made, including the CUDA and CUDA Deep
+Neural Network library (cuDNN) packages. Installing with
+`uv pip install <wheel> -c constraints.txt` reproduces the acceptance numbers; without `-c`,
+newer versions may be installed (a newer cuDNN made ONNX Runtime FP16 5 ms slower).
+
 ## Tests
 
 The library suite from `deployment/python`, the equivalence tests (which need PyTorch and the

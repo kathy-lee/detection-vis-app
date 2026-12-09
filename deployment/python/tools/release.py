@@ -9,6 +9,7 @@ library or equivalence tests fail, or when the wheel holds anything but radar_de
 
     <out>/radar_detector-<version>_<training run>_<date>/
         library/<wheel>
+        library/constraints.txt   the exact package versions tested (uv pip install <wheel> -c constraints.txt)
         bundle/        bundle.json and the model files it lists (no engine cache: engines are
                        built for one GPU and TensorRT version, on the receiving machine)
         acceptance/    report.md, report.json
@@ -90,6 +91,11 @@ def release_notes(library_version: str, bundle, report: dict, previous: dict | N
              f"- model.onnx sha256: {current['model_sha256'][:12]}",
              f"- pairing: this library version runs this bundle; accepted by the benchmark of "
              f"{report.get('date', '?')} (acceptance/report.md)", "",
+             "## Install", "",
+             "To reproduce the acceptance numbers, install with the versions it was measured with:", "",
+             "    uv pip install library/*.whl -c library/constraints.txt", "",
+             "Without `-c`, any versions the library allows are installed. A different cuDNN, for example, "
+             "changes ONNX Runtime FP16 latency and GPU memory, so benchmark again before relying on the numbers.", "",
              "## Recommended settings", "",
              "Only settings within the accuracy tolerance; fastest first.", "",
              "| backend | precision | median total ms | FPS | accuracy delta |",
@@ -155,6 +161,31 @@ def environment() -> dict:
     return {**benchmark_environment(), "packages": packages}
 
 
+def pinned_requirements(root: str = DISTRIBUTION) -> list[str]:
+    """name==version for every installed package the library needs, followed through extras such as
+    onnxruntime-gpu[cuda,cudnn], so an install can reproduce the tested versions exactly. The
+    library's own requirements stay loose; a newer cuDNN, for example, changes ONNX Runtime FP16
+    latency and memory."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+    pins, seen, todo = {}, set(), [(root, frozenset())]
+    while todo:
+        name, extras = todo.pop()
+        if (canonicalize_name(name), extras) in seen:
+            continue
+        seen.add((canonicalize_name(name), extras))
+        dist = importlib.metadata.distribution(name)
+        pins[canonicalize_name(dist.metadata["Name"])] = dist.version
+        for text in dist.requires or []:
+            requirement = Requirement(text)
+            if requirement.marker and not any(requirement.marker.evaluate({"extra": extra})
+                                              for extra in (extras or {""})):
+                continue
+            todo.append((requirement.name, frozenset(requirement.extras)))
+    del pins[canonicalize_name(root)]
+    return [f"{name}=={version}" for name, version in sorted(pins.items())]
+
+
 def previous_release(out_root: Path) -> dict | None:
     records = [json.loads(p.read_text()) for p in Path(out_root).glob("*/release.json")]
     return max(records, key=lambda r: r["date"]) if records else None
@@ -193,7 +224,8 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
             if stray:
                 raise SystemExit("release refused: the wheel holds files outside radar_detector: " + ", ".join(stray))
             shutil.copy2(wheel, tmp / "library" / wheel.name)
-        
+        (tmp / "library" / "constraints.txt").write_text("".join(f"{pin}\n" for pin in pinned_requirements()))
+
         # 4. the bundle as delivered (no engine cache), the acceptance report, the environment
         # record, the release notes and release.json, which the next release compares against
         (tmp / "bundle").mkdir()
