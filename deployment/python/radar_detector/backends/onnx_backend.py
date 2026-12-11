@@ -30,6 +30,12 @@ PRECISIONS = ("fp32", "fp16")
 CONV_ALGO_SEARCH = {"fp32": "DEFAULT", "fp16": "HEURISTIC"}
 CONV_ALGO_SEARCH_VALUES = ("EXHAUSTIVE", "HEURISTIC", "DEFAULT")
 
+# ONNX Runtime 1.32.0 cannot load T-RODNet with this optimisation on ("Node input ... is not a
+# graph input, initializer, or output of a previous node"), probably because the decoder scales
+# the same matrix twice in a row. It only folds a multiplication by a constant into the matrix
+# product that follows.
+DISABLED_OPTIMIZERS = ["MatMulScaleFusion"]
+
 # Load the CUDA and cuDNN libraries the onnxruntime-gpu[cuda,cudnn] extras installed as pip
 # packages; without this the CUDA provider looks only on the system library path.
 if hasattr(onnxruntime, "preload_dlls"):
@@ -68,7 +74,8 @@ class OnnxBackend:
         try:
             self.session = onnxruntime.InferenceSession(
                 model.SerializeToString(), sess_options=options,
-                providers=[("CUDAExecutionProvider", self.options)])
+                providers=[("CUDAExecutionProvider", self.options)],
+                disabled_optimizers=DISABLED_OPTIMIZERS)
         except Exception as e:  # ONNX Runtime raises its own untyped errors here
             raise BackendError(f"ONNX Runtime could not create a session: {e}") from e
         providers = self.session.get_providers()
