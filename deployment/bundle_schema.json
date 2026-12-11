@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "radar_detector model bundle (bundle.json)",
+  "type": "object",
+  "required": ["bundle_format_version", "network", "dataset", "provenance", "files", "input",
+               "preprocessing", "postprocessing", "precision", "outputs"],
+  "properties": {
+    "bundle_format_version": {"type": "integer"},
+    "network": {"type": "string"},
+    "dataset": {"type": "string"},
+    "provenance": {
+      "type": "object",
+      "required": ["training_run", "checkpoint", "code", "export", "reference_accuracy"],
+      "properties": {
+        "training_run": {"type": "string"},
+        "checkpoint": {
+          "type": "object",
+          "required": ["file", "epoch", "sha256"],
+          "properties": {"file": {"type": "string"}, "epoch": {"type": "integer"},
+                         "sha256": {"type": "string"}}
+        },
+        "code": {
+          "type": "object",
+          "required": ["git_commit", "uncommitted_changes"],
+          "properties": {"git_commit": {"type": "string"}, "uncommitted_changes": {"type": "boolean"}}
+        },
+        "export": {
+          "type": "object",
+          "required": ["date", "tools"],
+          "properties": {"date": {"type": "string"}, "tools": {"type": "object"}}
+        },
+        "reference_accuracy": {
+          "type": ["object", "null"],
+          "required": ["split", "frames", "backend", "precision", "metrics"],
+          "properties": {"split": {"type": "string"}, "frames": {"type": "integer"},
+                         "backend": {"type": "string"}, "precision": {"type": "string"},
+                         "metrics": {"type": "object", "additionalProperties": {"type": "number"}}}
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "required": ["model.onnx"],
+      "additionalProperties": {
+        "type": "object", "required": ["sha256"], "properties": {"sha256": {"type": "string"}}
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["shape", "dtype", "layout"],
+      "properties": {"shape": {"type": "array", "items": {"type": "integer"}},
+                     "dtype": {"type": "string"}, "layout": {"type": "string"},
+                     "representation": {"type": "string"}}
+    },
+    "preprocessing": {"type": "object", "required": ["in_graph"],
+                      "properties": {"in_graph": {"type": "array", "uniqueItems": true,
+                                                  "items": {"enum": ["layout", "normalize"]}}}},
+    "postprocessing": {"type": "object"},
+    "precision": {
+      "type": "object",
+      "required": ["artifacts"],
+      "properties": {
+        "artifacts": {
+          "type": "object",
+          "propertyNames": {"enum": ["fp16", "int8"]},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["file", "source_sha256", "tool", "tool_version", "settings", "fp32_nodes",
+                         "measured", "calibration_frames", "date"],
+            "properties": {
+              "file": {"type": "string"},
+              "source_sha256": {"type": "string"},
+              "tool": {"type": "string"},
+              "tool_version": {"type": "string"},
+              "settings": {"type": "object"},
+              "fp32_nodes": {"type": "array", "items": {"type": "string"}},
+              "measured": {"type": "object", "additionalProperties": {"type": "number"}},
+              "calibration_frames": {"type": "integer"},
+              "date": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["classes", "detection_fields", "maps"],
+      "properties": {
+        "classes": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "detection_fields": {
+          "type": "array",
+          "items": {"enum": ["score", "class_id", "range_m", "azimuth_deg", "elevation_deg",
+                             "x_m", "y_m", "z_m", "doppler_mps", "box"]}
+        },
+        "maps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["axes", "shape", "resolution", "extent", "values"],
+            "properties": {"axes": {"type": "array", "items": {"type": "string"}},
+                           "shape": {"type": "array", "items": {"type": "integer"}},
+                           "resolution": {"type": "array", "items": {"type": "number"}},
+                           "extent": {"type": "array"},
+                           "values": {"type": "string"}}
+          }
+        }
+      }
+    }
+  }
+}
