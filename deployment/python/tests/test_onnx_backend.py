@@ -64,9 +64,10 @@ class RecordingSession:
     """Stands in for onnxruntime.InferenceSession and keeps the provider options it was given."""
     created = []
 
-    def __init__(self, model, sess_options=None, providers=None):
+    def __init__(self, model, sess_options=None, providers=None, disabled_optimizers=None):
         RecordingSession.created.append(dict(providers[0][1]))
         RecordingSession.session_options = sess_options
+        RecordingSession.disabled_optimizers = disabled_optimizers
 
     def get_providers(self):
         return ["CUDAExecutionProvider"]
@@ -97,6 +98,11 @@ def test_cpu_placement_of_single_nodes_disabled(tiny, recording):
     OnnxBackend(tiny[0], "fp32", (1, 1, 8, 8))
     entry = RecordingSession.session_options.get_session_config_entry("session.disable_cpu_ep_fallback")
     assert entry == "1"
+
+
+def test_scale_fusion_that_breaks_t_rodnet_disabled(tiny, recording):
+    OnnxBackend(tiny[0], "fp32", (1, 1, 8, 8))
+    assert RecordingSession.disabled_optimizers == ["MatMulScaleFusion"]
 
 
 def test_conv_algo_search_override(tiny, recording):
