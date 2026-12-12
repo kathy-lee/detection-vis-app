@@ -12,6 +12,7 @@ from pathlib import Path
 import jsonschema
 
 from radar_detector.errors import BundleError
+from radar_detector.temporal.contract import TemporalContract, contract_from
 
 SUPPORTED_FORMAT_VERSIONS = (1,)
 
@@ -28,6 +29,7 @@ class Bundle:
     precision: dict
     provenance: dict
     raw: dict
+    temporal: TemporalContract = TemporalContract()
 
     def path(self, name: str) -> Path:
         return self.folder / name
@@ -84,7 +86,8 @@ def load_bundle(folder) -> Bundle:
             raise BundleError(f"the {precision} file {record['file']} was made from an earlier model.onnx; "
                               f"make it again with: python -m tools.make_precision_models {folder}")
 
+    temporal = contract_from(data.get("temporal"))
     return Bundle(folder=folder, network=data["network"], dataset=data["dataset"],
                   input=data["input"], preprocessing=data["preprocessing"],
                   postprocessing=data["postprocessing"], outputs=data["outputs"],
-                  precision=data["precision"], provenance=data["provenance"], raw=data)
+                  precision=data["precision"], provenance=data["provenance"], raw=data, temporal=temporal)
