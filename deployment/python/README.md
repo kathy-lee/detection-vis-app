@@ -46,6 +46,70 @@ with a 19.6 GB workspace that was also 3× slower. Another GPU or ONNX Runtime v
 need a different choice: pass `Detector(..., conv_algo_search="EXHAUSTIVE" | "HEURISTIC" |
 "DEFAULT")` and compare with the benchmark. Each benchmark report lists the options used.
 
+## How it works
+
+### 0.1.0: one frame in, one result out
+
+Every `detect()` call runs the whole chain on the frame it was given. The model sees one frame
+at a time, so nothing is kept between calls.
+
+**`Detector(bundle_dir)`, once:** the bundle is read and checked, then the network module
+(T-FFTRadNet/RADIal) and the backend (ONNX Runtime or TensorRT) are picked.
+
+```mermaid
+flowchart LR
+    B[bundle.json<br/>+ model files] --> L[load_bundle<br/>schema + hashes]
+    L --> M[network module<br/>module_for network, dataset]
+    L --> K[backend<br/>ONNX Runtime or TensorRT]
+```
+
+**`detector.detect(frame)`, every frame:** the frame is checked, pre-processed, run through
+the model and post-processed into one result.
+
+```mermaid
+flowchart LR
+    F[frame] --> C[check<br/>shape, dtype, finite]
+    C --> P[module.preprocess<br/>into a reused buffer]
+    P --> R["backend.run(tensor)"]
+    R --> Q[module.postprocess]
+    Q --> D[DetectionResult<br/>for this frame]
+```
+
+### 0.2.0: a window of frames, results per frame
+
+A model may now look at several consecutive frames at once (T-RODNet takes 16). The
+`Detector` hands each frame to a `Pipeline`, which keeps the recent frames, decides when the
+model runs, and turns each window's output back into per-frame results. The `temporal` block
+in `bundle.json` says how: `window` (frames per model run), `stride` (new frames between
+runs), `covers` (which frames of the window the output predicts) and `combine` (how
+predictions of the same frame from different runs are merged).
+
+```mermaid
+flowchart TB
+    F["detector.detect(frame, frame_id, timestamp, seq)"] --> C[check<br/>shape, dtype, finite]
+    C --> G{GapDetector<br/>frame missing or<br/>time jumped?}
+    G -- yes --> X[flush the old stream's results,<br/>start a new window]
+    X --> P
+    G -- no --> P[module.preprocess<br/>into the store's slot]
+    P --> S[(window store<br/>host: CPU RAM<br/>device: GPU memory)]
+    S --> SC{Scheduler<br/>does a window<br/>end on this frame?}
+    SC -- "no (still filling,<br/>or between strides)" --> E["return [ ]"]
+    SC -- yes --> R["backend.run(store.input())<br/>whole window, one call"]
+    R --> A[Aligner<br/>spread the output onto its frames,<br/>combine overlaps: mean, max, nms, latest]
+    A --> Q[module.postprocess<br/>for each frame now final]
+    Q --> D["return [DetectionResult, ...]<br/>0, 1 or several, each naming its frame"]
+```
+
+What changes for the caller:
+
+- `detect()` returns a **list**. While the first window fills it is empty; later it may hold
+  results for earlier frames (`DetectionResult.delay_frames` says how far back).
+- `flush()` at the end of a recording returns the frames still waiting; `reset()` drops them.
+- Each result also says how many model runs predicted its frame (`n_predictions`) and whether
+  some were missing because of a gap (`partial`).
+- A single-frame bundle (window 1, as T-FFTRadNet) takes the same path and still returns
+  exactly one result per call.
+
 ## Environment (this PC)
 
 The library has its own uv environment, independent of the app's `.venv`:
