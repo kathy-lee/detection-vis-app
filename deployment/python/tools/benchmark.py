@@ -189,21 +189,22 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                 raise RuntimeError(f"ground truth lists {name} for sample {sample}; the frame source would read another file")
         n = min(limit, len(sample_ids)) if limit else len(sample_ids)
         times = {s: np.empty(n) for s in STAGES}
-        candidates, freespace = [], []
         frames = read_frames_ahead(RadialSource(sample_ids=sample_ids[:n]), read_ahead)
         try:
+            results = []
             for k, frame in enumerate(frames):
-                r = detector.detect(frame.data, frame_id=frame.frame_id, keep_candidates=True)
-                t = r.stage_times
+                results += detector.detect(frame.data, frame_id=frame.frame_id, keep_candidates=True)
+                t = detector.last_call
                 times["read"][k], times["wait"][k] = frame.read_s * 1e3, frame.ready_s * 1e3
                 times["preprocess"][k] = t.preprocess_s * 1e3
                 times["inference"][k], times["postprocess"][k] = t.inference_s * 1e3, t.postprocess_s * 1e3
                 times["total"][k] = (frame.ready_s + t.library_total_s) * 1e3
-                candidates.append(r.candidates)
-                freespace.append(r.maps["freespace"])
+            results += detector.flush(keep_candidates=True)
         finally:
             # stops the read-ahead thread also when a frame fails
             frames.close()
+        candidates = [r.candidates for r in results]
+        freespace = [r.maps["freespace"] for r in results]
     scores = radial_scores(candidates, list(gt["box_labels"][:n]), freespace, list(gt["freespace"][:n]))
     return {"backend": backend, "precision": precision, "frames": n, "scores": scores,
             "latency_ms": {s: metrics.latency_summary(times[s]) for s in STAGES},

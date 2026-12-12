@@ -16,12 +16,12 @@ from tools.sources.read_ahead import read_ahead
 DEFAULT_SEQUENCE = "RECORD@2020-11-22_12.45.05"  # the first of RADIal's test sequences
 
 
-def _line(frame_id, result, record):
+def _line(frame_id, detections, record):
     dets = "  ".join(f"r={d['range_m']:.1f}m az={d['azimuth_deg']:.1f}° s={d['score']:.2f}"
-                     for d in result.detections[:3])
-    more = " …" if len(result.detections) > 3 else ""
+                     for d in detections[:3])
+    more = " …" if len(detections) > 3 else ""
     late = "  LATE" if record["late"] else ""
-    return (f"frame {frame_id}  {len(result.detections)} det  read {record['read_ms']:.1f} wait {record['wait_ms']:.1f} "
+    return (f"frame {frame_id}  {len(detections)} det  read {record['read_ms']:.1f} wait {record['wait_ms']:.1f} "
             f"pre {record['preprocess_ms']:.1f} inf {record['inference_ms']:.1f} "
             f"post {record['postprocess_ms']:.1f} total {record['total_ms']:.1f} ms{late}  {dets}{more}")
 
@@ -46,16 +46,19 @@ def run_replay(detector, frames, fps, log_path, clock=time.perf_counter, sleep=t
                     sleep(wait)
                 late = wait < -1e-9
             timestamp = clock() - start
-            result = detector.detect(frame.data, frame_id=frame.frame_id, timestamp=timestamp)
-            t = result.stage_times
+            results = detector.detect(frame.data, frame_id=frame.frame_id, timestamp=timestamp)
+            t = detector.last_call
+            # the detections of the results this frame completed (a window model may complete
+            # none, or several earlier frames)
+            detections = [d for r in results for d in r.detections]
             record = {"frame_id": frame.frame_id, "timestamp": timestamp, "late": late,
                       "read_ms": frame.read_s * 1e3, "wait_ms": frame.ready_s * 1e3,
                       "preprocess_ms": t.preprocess_s * 1e3,
                       "inference_ms": t.inference_s * 1e3, "postprocess_ms": t.postprocess_s * 1e3,
                       "total_ms": (frame.ready_s + t.library_total_s) * 1e3,
-                      "detections": result.detections}
+                      "detections": detections}
             records.append(record)
-            out(_line(frame.frame_id, result, record))
+            out(_line(frame.frame_id, detections, record))
             if log:
                 log.write(json.dumps(record) + "\n")
     finally:

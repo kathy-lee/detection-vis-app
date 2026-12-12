@@ -39,7 +39,7 @@ def frame(seed=0):
 
 @pytest.mark.gpu
 def test_detect_returns_contract(detector):
-    result = detector.detect(frame(), frame_id="f7", timestamp=1.5, keep_candidates=True)
+    (result,) = detector.detect(frame(), frame_id="f7", timestamp=1.5, keep_candidates=True)
     assert isinstance(result, DetectionResult)
     assert result.frame_id == "f7" and result.timestamp == 1.5
     assert isinstance(result.detections, list) and result.maps["freespace"].shape == (256, 224)
@@ -51,7 +51,8 @@ def test_detect_returns_contract(detector):
 
 @pytest.mark.gpu
 def test_candidates_absent_by_default(detector):
-    assert detector.detect(frame(), frame_id=1).candidates is None
+    (result,) = detector.detect(frame(), frame_id=1)
+    assert result.candidates is None
 
 
 @pytest.mark.gpu
@@ -76,7 +77,7 @@ def test_nan_refused(detector):
 
 @pytest.mark.gpu
 def test_results_do_not_alias(detector):
-    first = detector.detect(frame(0), frame_id=1)
+    (first,) = detector.detect(frame(0), frame_id=1)
     kept = first.maps["freespace"].copy()
     detector.detect(frame(1), frame_id=2)
     np.testing.assert_array_equal(first.maps["freespace"], kept)
@@ -145,8 +146,8 @@ def test_detector_runs_layout_in_graph_bundle(bundle_dir, tmp_path):
     data["preprocessing"] = {"in_graph": ["layout", "normalize"]}
     data["postprocessing"] = CONSTANTS
     (folder / "bundle.json").write_text(json.dumps(data))
-    in_graph = Detector(folder, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
-    numpy_side = Detector(bundle_dir, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
+    (in_graph,) = Detector(folder, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
+    (numpy_side,) = Detector(bundle_dir, warmup_frames=0).detect(frame(), frame_id=1, keep_candidates=True)
     np.testing.assert_allclose(in_graph.candidates, numpy_side.candidates, atol=1e-4)
     np.testing.assert_array_equal(in_graph.maps["freespace"], numpy_side.maps["freespace"])
 
@@ -155,8 +156,8 @@ def test_detector_runs_layout_in_graph_bundle(bundle_dir, tmp_path):
 def test_detector_on_tensorrt_matches_onnx(bundle_dir, tmp_path_factory):
     trt = Detector(bundle_dir, backend="tensorrt", warmup_frames=0)
     onnx = Detector(bundle_dir, backend="onnx", warmup_frames=0)
-    a, b = trt.detect(frame(), frame_id=1, keep_candidates=True), onnx.detect(frame(), frame_id=1,
-                                                                              keep_candidates=True)
+    (a,), (b,) = trt.detect(frame(), frame_id=1, keep_candidates=True), onnx.detect(frame(), frame_id=1,
+                                                                                    keep_candidates=True)
     np.testing.assert_allclose(a.candidates, b.candidates, atol=1e-4)
     assert len(a.detections) == len(b.detections)
     np.testing.assert_array_equal(a.maps["freespace"], b.maps["freespace"])
@@ -173,3 +174,85 @@ def test_backend_options_reported(detector, bundle_dir):
     assert detector.backend_options["cudnn_conv_algo_search"] == "DEFAULT"
     overridden = Detector(bundle_dir, warmup_frames=0, conv_algo_search="HEURISTIC")
     assert overridden.backend_options["cudnn_conv_algo_search"] == "HEURISTIC"
+
+
+W4 = dict(window=4, stride=2, covers="all", combine="mean", fill="none")
+
+
+@pytest.fixture
+def window_module(monkeypatch):
+    from radar_detector import detector as detector_module
+    from tests.window_model import make_module
+    module = make_module()
+    monkeypatch.setattr(detector_module, "module_for", lambda network, dataset: module)
+    return module
+
+
+def window_feed(detector, ids):
+    from tests.window_model import frame as window_frame
+    out = []
+    for k in ids:
+        out += detector.detect(window_frame(k), frame_id=k)
+    return out
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("backend", ["onnx", "tensorrt"])
+@pytest.mark.parametrize("store", ["host", "device"])
+def test_window_model_end_to_end(tmp_path, window_module, backend, store):
+    from tests.window_model import identity_bundle
+    detector = Detector(identity_bundle(tmp_path, W4), backend=backend, window_store=store, warmup_frames=0)
+    results = window_feed(detector, range(10)) + detector.flush()
+    assert [r.frame_id for r in results] == list(range(10))
+    assert all((r.maps["m"] == r.frame_id).all() for r in results)
+
+
+@pytest.mark.gpu
+def test_single_frame_bundle_returns_one_result(detector):
+    (result,) = detector.detect(frame(), frame_id="f7", seq=1)
+    assert (result.source_frame_ids, result.delay_frames, result.n_predictions, result.partial) == (["f7"], 0, 1, False)
+
+
+@pytest.mark.gpu
+def test_warmup_leaves_nothing(tmp_path, window_module):
+    from tests.window_model import identity_bundle
+    detector = Detector(identity_bundle(tmp_path, W4), warmup_frames=2)
+    results = window_feed(detector, range(4)) + detector.flush()
+    assert [r.frame_id for r in results] == [0, 1, 2, 3]
+
+
+@pytest.mark.gpu
+def test_rejected_frame_breaks_the_window(tmp_path, window_module):
+    from tests.window_model import frame as window_frame
+    from tests.window_model import identity_bundle
+    detector = Detector(identity_bundle(tmp_path, W4), warmup_frames=0)
+    results = window_feed(detector, range(6))
+    bad = window_frame(6)
+    bad[0, 0] = np.nan
+    with pytest.raises(InputError):
+        detector.detect(bad, frame_id=6)
+    after = window_feed(detector, range(7, 11))
+    assert [(r.frame_id, r.partial) for r in after[:2]] == [(4, True), (5, True)]
+    for r in results + after:
+        assert all(s <= 5 for s in r.source_frame_ids) or all(s >= 7 for s in r.source_frame_ids)
+
+
+@pytest.mark.gpu
+def test_frame_check_counts_as_preprocessing(bundle_dir, monkeypatch):
+    # the check scans the whole frame for NaN; leaving it out of the time would flatter the library
+    import time
+    detector = Detector(bundle_dir, warmup_frames=0)
+    real_check = detector._check
+
+    def slow_check(frame):
+        time.sleep(0.05)
+        real_check(frame)
+
+    monkeypatch.setattr(detector, "_check", slow_check)
+    (result,) = detector.detect(frame(), frame_id=1)
+    assert result.stage_times.preprocess_s >= 0.05 and detector.last_call.preprocess_s >= 0.05
+
+
+def test_unknown_window_store_refused(bundle_dir):
+    with pytest.raises(BackendError, match="window_store"):
+        Detector(bundle_dir, window_store="disk", warmup_frames=0)

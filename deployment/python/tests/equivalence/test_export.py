@@ -121,7 +121,7 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     pipeline = DetectionMapPipeline()
     for k in (0, 400, 1000):
         frame = np.load(root / gt["rd_files"][k])
-        result = detector.detect(frame, frame_id=k, keep_candidates=True)
+        (result,) = detector.detect(frame, frame_id=k, keep_candidates=True)
         tensor = radial.preprocess(frame, detector.bundle.preprocessing, None)
         with torch.no_grad():
             out = net(torch.from_numpy(tensor).cuda())

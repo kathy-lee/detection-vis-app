@@ -27,12 +27,19 @@ class FakeDetector:
 
     def __init__(self, clock, seconds=0.03):
         self.clock, self.seconds = clock, seconds
+        self.last_call = StageTimes(0.005, 0.02, 0.005)
 
-    def detect(self, frame, frame_id, timestamp=None, keep_candidates=False):
+    def detect(self, frame, frame_id, timestamp=None, seq=None, keep_candidates=False):
         self.clock.now += self.seconds
         det = {"score": 0.9, "class_id": 0, "range_m": 20.0, "azimuth_deg": 1.5, "x_m": 0.5, "y_m": 20.0}
-        return DetectionResult(frame_id, timestamp, [det], {"freespace": np.zeros((2, 2), bool)},
-                               StageTimes(0.005, 0.02, 0.005))
+        return [DetectionResult(frame_id, timestamp, [det], {"freespace": np.zeros((2, 2), bool)},
+                                self.last_call)]
+
+    def flush(self, keep_candidates=False):
+        return []
+
+    def reset(self):
+        pass
 
 
 def frames(n):

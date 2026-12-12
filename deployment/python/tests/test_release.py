@@ -8,6 +8,12 @@ from radar_detector.bundle import load_bundle
 from tests.helpers import DATA, tiny_bundle
 from tools import release
 
+
+def installed_version():
+    """The release is named after the installed library's version."""
+    import importlib.metadata
+    return importlib.metadata.version(release.DISTRIBUTION)
+
 REFERENCE = {"AP": 96.84, "AR": 94.65, "freespace_mIoU": 80.01}
 
 
@@ -135,7 +141,7 @@ def test_wheel_with_tools_refused(bundle_dir, tmp_path, no_side_effects, monkeyp
 def test_release_layout(bundle_dir, tmp_path, no_side_effects):
     out_root = tmp_path / "releases"
     folder = release.make_release(bundle_dir, write_report(tmp_path, report_for(load_bundle(bundle_dir))), out_root)
-    assert folder.parent == out_root and folder.name.startswith("radar_detector-0.1.0_run_")
+    assert folder.parent == out_root and folder.name.startswith(f"radar_detector-{installed_version()}_run_")
     files = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
     assert (folder / "library" / "constraints.txt").read_text() == "nvidia-cudnn-cu13==9.28.1.4\nnumpy==2.5.5\n"
     assert files == sorted(["library/radar_detector-0.1.0-py3-none-any.whl", "library/constraints.txt",
@@ -179,6 +185,6 @@ def test_previous_release_found(bundle_dir, tmp_path, no_side_effects):
     out_root = tmp_path / "releases"
     report_path = write_report(tmp_path, report_for(load_bundle(bundle_dir)))
     first = release.make_release(bundle_dir, report_path, out_root)
-    assert release.previous_release(out_root)["library_version"] == "0.1.0"
+    assert release.previous_release(out_root)["library_version"] == installed_version()
     assert json.loads((first / "release.json").read_text())["recommended"] == {"tensorrt fp16": 26.0,
                                                                                 "onnx fp32": 46.4}
