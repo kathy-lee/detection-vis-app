@@ -113,6 +113,33 @@ def radial_shaped_model(path, seed=0, input_transform=None):
     return path
 
 
+def device_copy(x: np.ndarray):
+    """A float32 array copied into new GPU memory, as a DeviceTensor; free it with free_device."""
+    from cuda.bindings import runtime as cudart
+
+    from radar_detector.backends.tensors import DeviceTensor
+    x = np.ascontiguousarray(x, np.float32)
+    err, pointer = cudart.cudaMalloc(x.nbytes)
+    assert err == cudart.cudaError_t.cudaSuccess, err
+    (err,) = cudart.cudaMemcpy(pointer, x.ctypes.data, x.nbytes, cudart.cudaMemcpyKind.cudaMemcpyHostToDevice)
+    assert err == cudart.cudaError_t.cudaSuccess, err
+    return DeviceTensor(pointer, x.shape)
+
+
+def to_host(t) -> np.ndarray:
+    """A DeviceTensor's contents as a new float32 array."""
+    from cuda.bindings import runtime as cudart
+    out = np.empty(t.shape, np.float32)
+    (err,) = cudart.cudaMemcpy(out.ctypes.data, t.pointer, out.nbytes, cudart.cudaMemcpyKind.cudaMemcpyDeviceToHost)
+    assert err == cudart.cudaError_t.cudaSuccess, err
+    return out
+
+
+def free_device(t) -> None:
+    from cuda.bindings import runtime as cudart
+    cudart.cudaFree(t.pointer)
+
+
 def conv2d_numpy(x, weight, bias):
     """Reference 3x3 convolution, padding 1, for one image (1, 1, H, W)."""
     _, _, h, w = x.shape

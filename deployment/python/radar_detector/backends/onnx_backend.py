@@ -4,7 +4,8 @@ onnx_path is the bundle's file for the precision (model.onnx or model_fp16.onnx,
 precision_artifacts), run as given, so ONNX Runtime and TensorRT run the same graph. Both keep
 the graph's input and outputs in FP32, so the pre- and post-processing are the same for both
 precisions.
-Outputs land in host buffers allocated once and reused by every run(): the time of run()
+Inputs are host arrays or tensors already on the GPU (DeviceTensor). Outputs land in buffers
+allocated once and reused by every run(), on the host by default: then the time of run()
 includes the copies to and from the GPU, and it returns only when the results are on the
 host."""
 import logging
@@ -14,6 +15,7 @@ import numpy as np
 import onnx
 import onnxruntime
 
+from radar_detector.backends.tensors import DeviceTensor, check_inputs
 from radar_detector.errors import BackendError
 
 logger = logging.getLogger(__name__)
@@ -61,9 +63,11 @@ class OnnxBackend:
         # matrix products with 10-bit mantissas, and "fp32" would not mean FP32.
         self.options = {"device_id": device_id, "use_tf32": 0, "cudnn_conv_algo_search": conv_algo_search}
         model = onnx.load(str(onnx_path))
-        self.input_name = model.graph.input[0].name
+        self.device_id = device_id
+        self.input_names = [i.name for i in model.graph.input]
+        self.input_shapes = {i.name: _shape(i) for i in model.graph.input}
         self.output_names = [o.name for o in model.graph.output]
-        output_shapes = [_shape(o) for o in model.graph.output]
+        self.output_shapes = {o.name: _shape(o) for o in model.graph.output}
 
         options = onnxruntime.SessionOptions()
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -84,17 +88,44 @@ class OnnxBackend:
                                "check the onnxruntime-gpu CUDA and cuDNN packages")
 
         self.input_shape = tuple(input_shape)
-        self._outputs = {name: np.empty(shape, np.float32) for name, shape in zip(self.output_names, output_shapes)}
+        self._outputs = {name: np.empty(self.output_shapes[name], np.float32) for name in self.output_names}
         self._binding = self.session.io_binding()
         for name, array in self._outputs.items():
             self._binding.bind_ortvalue_output(name, onnxruntime.OrtValue.ortvalue_from_numpy(array))
+        # Outputs kept on the GPU have their own binding and memory, made on first use.
+        self._device_binding, self._device_outputs, self._device_values = None, {}, []
         logger.info("ONNX Runtime %s session on GPU %d, %s", onnxruntime.__version__, device_id, precision)
 
-    def run(self, x: np.ndarray) -> dict:
-        """x: float32 of input_shape. Returns the output buffers, overwritten by the next call."""
-        self._binding.bind_cpu_input(self.input_name, x)
+    def _bind_for_device_outputs(self):
+        self._device_binding = self.session.io_binding()
+        for name in self.output_names:
+            shape = self.output_shapes[name]
+            value = onnxruntime.OrtValue.ortvalue_from_shape_and_type(shape, np.float32, "cuda", self.device_id)
+            self._device_binding.bind_ortvalue_output(name, value)
+            self._device_values.append(value)  # keeps the GPU memory alive
+            self._device_outputs[name] = DeviceTensor(value.data_ptr(), shape)
+
+    def run(self, inputs: dict, outputs_on: str = "host") -> dict:
+        """inputs: one float32 array (host) or DeviceTensor (GPU) per model input, by name.
+        outputs_on "host": the output arrays; "device": DeviceTensors. Either way the
+        buffers are reused and overwritten by the next call."""
+        check_inputs(inputs, self.input_names, self.input_shapes)
+        if outputs_on == "host":
+            binding, outputs = self._binding, self._outputs
+        elif outputs_on == "device":
+            if self._device_binding is None:
+                self._bind_for_device_outputs()
+            binding, outputs = self._device_binding, self._device_outputs
+        else:
+            raise BackendError(f"outputs_on must be 'host' or 'device', not {outputs_on!r}")
+        for name, value in inputs.items():
+            # binding by name replaces the previous call's binding, host or device
+            if isinstance(value, DeviceTensor):
+                binding.bind_input(name, "cuda", self.device_id, np.float32, list(value.shape), value.pointer)
+            else:
+                binding.bind_cpu_input(name, value)
         try:
-            self.session.run_with_iobinding(self._binding)
+            self.session.run_with_iobinding(binding)
         except Exception as e:
             raise BackendError(f"ONNX Runtime run failed: {e}") from e
-        return self._outputs
+        return outputs

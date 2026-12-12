@@ -6,8 +6,9 @@ import pytest
 from radar_detector.backends import tensorrt_backend
 from radar_detector.backends.onnx_backend import OnnxBackend
 from radar_detector.backends.tensorrt_backend import TensorRTBackend
-from radar_detector.errors import EngineError
-from tests.helpers import DATA, conv2d_numpy, tiny_conv_model
+from radar_detector.backends.tensors import DeviceTensor
+from radar_detector.errors import BackendError, EngineError
+from tests.helpers import DATA, conv2d_numpy, device_copy, free_device, tiny_conv_model, to_host
 
 TWO_CONV_SHAPE = (1, 16, 8, 8)
 SOURCE = "b" * 64
@@ -23,27 +24,27 @@ def backend(path, precision, cache, shape=TWO_CONV_SHAPE, **kwargs):
 
 @pytest.fixture
 def fp32_reference():
-    return OnnxBackend(DATA / "tiny_fp32.onnx", "fp32", TWO_CONV_SHAPE).run(frame(TWO_CONV_SHAPE))["output"].copy()
+    return OnnxBackend(DATA / "tiny_fp32.onnx", "fp32", TWO_CONV_SHAPE).run({"input": frame(TWO_CONV_SHAPE)})["output"].copy()
 
 
 @pytest.mark.gpu
 def test_fp32_matches_numpy_conv(tmp_path):
     path, weight, bias = tiny_conv_model(tmp_path / "tiny.onnx")
-    out = backend(path, "fp32", tmp_path / "cache", (1, 1, 8, 8)).run(frame())
+    out = backend(path, "fp32", tmp_path / "cache", (1, 1, 8, 8)).run({"input": frame()})
     assert np.abs(out["detection"] - conv2d_numpy(frame(), weight, bias)).max() <= 1e-4
 
 
 @pytest.mark.gpu
 def test_fp16_artifact_close_and_finite(tmp_path, fp32_reference):
     out = backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path)
-    result = out.run(frame(TWO_CONV_SHAPE))["output"]
+    result = out.run({"input": frame(TWO_CONV_SHAPE)})["output"]
     assert result.dtype == np.float32 and np.isfinite(result).all()
     np.testing.assert_allclose(result, fp32_reference, rtol=1e-2, atol=1e-2)
 
 
 @pytest.mark.gpu
 def test_int8_artifact_runs_close(tmp_path, fp32_reference):
-    result = backend(DATA / "tiny_int8.onnx", "int8", tmp_path).run(frame(TWO_CONV_SHAPE))["output"]
+    result = backend(DATA / "tiny_int8.onnx", "int8", tmp_path).run({"input": frame(TWO_CONV_SHAPE)})["output"]
     assert np.isfinite(result).all()
     assert np.abs(result - fp32_reference).max() / np.abs(fp32_reference).max() <= 0.05
 
@@ -111,17 +112,80 @@ def test_no_build_message_gives_a_working_command(tmp_path):
         backend(DATA / "tiny_fp16.onnx", "fp16", tmp_path, build=False)
 
 
+@pytest.fixture
+def two_conv(tmp_path):
+    return backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
+
+
+@pytest.mark.gpu
+def test_device_input_equals_host_input(two_conv):
+    name, x = two_conv.input_names[0], frame(TWO_CONV_SHAPE)
+    host = two_conv.run({name: x})["output"].copy()
+    on_gpu = device_copy(x)
+    try:
+        np.testing.assert_array_equal(two_conv.run({name: on_gpu})["output"], host)
+    finally:
+        free_device(on_gpu)
+
+
+@pytest.mark.gpu
+def test_host_input_after_device_input(two_conv):
+    # the device address bound for one call must not stick to the next host call
+    name = two_conv.input_names[0]
+    x1, x2 = frame(TWO_CONV_SHAPE), np.random.default_rng(2).random(TWO_CONV_SHAPE, dtype=np.float32)
+    expected_x2 = two_conv.run({name: x2})["output"].copy()
+    on_gpu = device_copy(x1)
+    try:
+        two_conv.run({name: on_gpu})
+        np.testing.assert_array_equal(two_conv.run({name: x2})["output"], expected_x2)
+    finally:
+        free_device(on_gpu)
+
+
+@pytest.mark.gpu
+def test_outputs_on_device(two_conv):
+    name, x = two_conv.input_names[0], frame(TWO_CONV_SHAPE)
+    host = two_conv.run({name: x})["output"].copy()
+    out = two_conv.run({name: x}, outputs_on="device")["output"]
+    assert isinstance(out, DeviceTensor) and out.shape == host.shape
+    np.testing.assert_array_equal(to_host(out), host)
+
+
+@pytest.mark.gpu
+def test_unknown_or_missing_input_refused(two_conv):
+    with pytest.raises(BackendError, match="input"):
+        two_conv.run({"wrong": frame(TWO_CONV_SHAPE)})
+    with pytest.raises(BackendError, match="input"):
+        two_conv.run({})
+
+
+@pytest.mark.gpu
+def test_device_input_of_wrong_shape_refused(two_conv):
+    wrong = device_copy(np.zeros((1, 16, 8, 4), np.float32))
+    try:
+        with pytest.raises(BackendError, match="shape"):
+            two_conv.run({two_conv.input_names[0]: wrong})
+    finally:
+        free_device(wrong)
+
+
+@pytest.mark.gpu
+def test_unknown_output_place_refused(two_conv):
+    with pytest.raises(BackendError, match="outputs_on"):
+        two_conv.run({two_conv.input_names[0]: frame(TWO_CONV_SHAPE)}, outputs_on="disk")
+
+
 @pytest.mark.gpu
 def test_outputs_are_reused_buffers(tmp_path):
     trt_backend = backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
-    first, second = trt_backend.run(frame(TWO_CONV_SHAPE)), trt_backend.run(frame(TWO_CONV_SHAPE))
+    first, second = trt_backend.run({"input": frame(TWO_CONV_SHAPE)}), trt_backend.run({"input": frame(TWO_CONV_SHAPE)})
     assert all(first[k] is second[k] for k in first)
 
 
 @pytest.mark.gpu
 def test_outputs_readable_after_close(tmp_path):
     trt_backend = backend(DATA / "tiny_fp32.onnx", "fp32", tmp_path)
-    out = trt_backend.run(frame(TWO_CONV_SHAPE))
+    out = trt_backend.run({"input": frame(TWO_CONV_SHAPE)})
     expected = out["output"].copy()
     trt_backend.close()
     np.testing.assert_array_equal(out["output"], expected)

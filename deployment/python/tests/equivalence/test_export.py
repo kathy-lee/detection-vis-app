@@ -125,7 +125,7 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
         tensor = radial.preprocess(frame, detector.bundle.preprocessing, None)
         with torch.no_grad():
             out = net(torch.from_numpy(tensor).cuda())
-        onnx_out = detector._backend.run(tensor)
+        onnx_out = detector._backend.run({"input": tensor})
         np.testing.assert_allclose(onnx_out["detection"], out["Detection"].cpu().numpy(), atol=1e-3)
         np.testing.assert_allclose(onnx_out["segmentation"], out["Segmentation"].cpu().numpy(), atol=1e-3)
         (objects, freespace), = pipeline.postprocess(out, None)

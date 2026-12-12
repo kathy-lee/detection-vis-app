@@ -117,7 +117,7 @@ class Detector:
         self._check(frame)
         tensor = self._module.preprocess(frame, self.bundle.preprocessing, self._tensor)
         t1 = time.perf_counter()
-        outputs = self._backend.run(tensor)
+        outputs = self._backend.run({self._backend.input_names[0]: tensor})
         t2 = time.perf_counter()
         for name, value in outputs.items():
             # an FP16 overflow would otherwise read as "nothing detected"

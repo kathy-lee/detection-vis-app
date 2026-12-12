@@ -55,6 +55,6 @@ def test_onnx_equals_pytorch(exported, sequence, start):
     x = window(sequence, start)
     with torch.no_grad():
         expected = net(torch.from_numpy(x).cuda()).cpu().numpy()
-    out = backend.run(x)["confmaps"]
+    out = backend.run({"input": x})["confmaps"]
     assert out.shape == (1, 3, 16, 128, 128)
     np.testing.assert_allclose(out, expected, atol=1e-3)

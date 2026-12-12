@@ -87,8 +87,8 @@ def test_non_finite_network_output_refused(bundle_dir, monkeypatch):
     detector = Detector(bundle_dir, warmup_frames=0)
     real_run = detector._backend.run
 
-    def overflowing_run(x):
-        outputs = real_run(x)
+    def overflowing_run(inputs, outputs_on="host"):
+        outputs = real_run(inputs, outputs_on)
         outputs["detection"][0, 0, 5, 5] = np.nan
         return outputs
 
