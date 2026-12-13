@@ -13,7 +13,7 @@ PILOT_RUN = "T_FFTRadNet_RADIal_Nov-24-2026_22:01:40"
 def exported(tmp_path_factory):
     import torch  # loads CUDA and cuDNN before ONNX Runtime looks for them  # noqa: F401
     from tools.env import repo_env
-    from tools.export import export_bundle
+    from tools.export_t_fftradnet_radial import export_bundle
 
     env = repo_env()
     for key in ("DATASET_ROOTDIR", "MODEL_ROOTDIR"):
@@ -99,7 +99,7 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     from detection_vis_backend.train.inference_cost import DetectionMapPipeline
     from radar_detector import Detector
     from radar_detector.networks.t_fftradnet import radial
-    from tools.export import STATISTICS, build_network
+    from tools.export_t_fftradnet_radial import STATISTICS, build_network
     from tools.export_transforms.t_fftradnet_radial import with_input_transform
     from detection_vis_backend.train.inference_cost import find_checkpoint
     import json
