@@ -170,7 +170,7 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
     from radar_detector import Detector
     from radar_detector.errors import EngineError
     from tools import metrics
-    from tools.scoring import radial_scores
+    from tools.radial_scoring import radial_scores
     from tools.sources.radial_source import RadialSource
 
     with metrics.GpuMemoryPeak() as gpu:

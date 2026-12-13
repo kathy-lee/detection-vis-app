@@ -5,27 +5,12 @@ A sequence's frames are the labels.csv rows whose `dataset` column names it, ord
 Reading the file is timed here, so the disk read is its own stage, apart from the library's."""
 import csv
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from tools.env import repo_env
-
-
-@dataclass
-class Frame:
-    frame_id: int
-    timestamp: float | None
-    data: np.ndarray
-    read_s: float
-    # time the consumer waited for the frame; set by read_ahead, None when frames are read in line
-    wait_s: float | None = None
-
-    @property
-    def ready_s(self) -> float:
-        """The time the processing loop paid to get this frame."""
-        return self.read_s if self.wait_s is None else self.wait_s
+from tools.sources.frame import Frame
 
 
 def default_root() -> Path:

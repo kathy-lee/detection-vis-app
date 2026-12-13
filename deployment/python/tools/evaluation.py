@@ -7,6 +7,7 @@ the bundle folder holds exactly what is delivered.
 from pathlib import Path
 
 GROUND_TRUTH_NAME = "radial_test_ground_truth.npz"
+CRUW_GROUND_TRUTH_NAME = "cruw_test_ground_truth.json"
 CALIBRATION_IDS_NAME = "calibration_sample_ids.csv"
 
 
@@ -17,6 +18,12 @@ def evaluation_dir(bundle_folder) -> Path:
 
 def ground_truth_path(bundle_folder) -> Path:
     return evaluation_dir(bundle_folder) / GROUND_TRUTH_NAME
+
+
+def cruw_ground_truth_path(bundle_folder) -> Path:
+    """{sequence: {"frames": n, "objects": [[frame, range_m, azimuth_rad, class_id], ...]}}
+    for the test sequences, in feeding order."""
+    return evaluation_dir(bundle_folder) / CRUW_GROUND_TRUTH_NAME
 
 
 def calibration_ids_path(bundle_folder) -> Path:
