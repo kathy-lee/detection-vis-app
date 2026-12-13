@@ -21,4 +21,7 @@ def module_for(network: str, dataset: str):
     if (network, dataset) == ("T_FFTRadNet", "RADIal"):
         from radar_detector.networks.t_fftradnet import radial
         return radial
+    if (network, dataset) == ("T_RODNet", "CRUW"):
+        from radar_detector.networks.t_rodnet import cruw
+        return cruw
     raise BundleError(f"no processing module for network {network!r} on dataset {dataset!r}")

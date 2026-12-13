@@ -23,6 +23,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["radar_detector", "radar_detector.networks", "radar_detector.networks.t_fftradnet",
+            "radar_detector.networks.t_rodnet",
             "radar_detector.backends", "radar_detector.temporal"]
 
 [tool.setuptools.package-data]
