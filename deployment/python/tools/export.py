@@ -87,9 +87,9 @@ def exporter_for(model_config: dict):
     dataset; its exporter refuses a run whose data is not CRUW."""
     key = (model_config.get("class"), model_config.get("dataset"), model_config.get("input_mode"))
     if key == ("T_FFTRadNet", "RADIal", "RD"):
-        return importlib.import_module("tools.export_t_fftradnet_radial")
+        return importlib.import_module("tools.exporters.export_t_fftradnet_radial")
     if model_config.get("class") == "T_RODNet":
-        return importlib.import_module("tools.export_t_rodnet_cruw")
+        return importlib.import_module("tools.exporters.export_t_rodnet_cruw")
     raise SystemExit(f"export supports T-FFTRadNet on RADIal with RD input and T-RODNet on CRUW; "
                      f"this run is {model_config.get('class')} (dataset {model_config.get('dataset')}, "
                      f"input {model_config.get('input_mode')})")

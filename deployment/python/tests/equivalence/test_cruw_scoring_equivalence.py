@@ -3,7 +3,7 @@ labels and detections written in the app's file formats (repo .venv)."""
 import numpy as np
 import pytest
 
-from tools.cruw_scoring import CLASSES, cruw_scores
+from tools.scoring.cruw_scoring import CLASSES, cruw_scores
 
 RANGE_GRID = np.linspace(0.5, 27.0, 128)
 AZIMUTH_GRID = np.linspace(-1.25, 1.25, 128)
@@ -73,7 +73,7 @@ def test_scores_equal_the_app(tmp_path, seed):
 
 def test_grids_equal_the_app():
     from detection_vis_backend.datasets.utils import confmap2ra
-    from tools.cruw_scoring import grids
+    from tools.scoring.cruw_scoring import grids
     radar = {"sample_freq": 4e6, "sweep_slope": 21.0017e12, "crop_num": 3, "ramap_rsize": 128,
              "ramap_asize": 128, "ra_min": -90, "ra_max": 90}
     rng, agl = grids(radar)

@@ -7,8 +7,7 @@ import pytest
 from radar_detector.results import DetectionResult, StageTimes
 from tools.evaluation import cruw_ground_truth_path
 from tools.evaluations import evaluation_for
-from tools.evaluations import cruw as cruw_evaluation
-from tools.evaluations import radial as radial_evaluation
+from tools.evaluations import cruw_evaluation, radial_evaluation
 from tools.sources import cruw_source
 
 

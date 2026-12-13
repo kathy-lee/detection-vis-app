@@ -23,7 +23,7 @@ def recordings(bundle_folder, limit: int | None) -> list:
 
 def score(bundle_folder, results: dict, limit: int | None) -> dict:
     """results: {"test": [DetectionResult]} in frame order, with candidates kept."""
-    from tools.radial_scoring import radial_scores
+    from tools.scoring.radial_scoring import radial_scores
     gt, sample_ids = _ground_truth(bundle_folder)
     n = min(limit, len(sample_ids)) if limit else len(sample_ids)
     played = results["test"]

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from tools import metrics
-from tools.radial_scoring import radial_scores
+from tools.scoring.radial_scoring import radial_scores
 
 
 def test_latency_summary_known_values():

@@ -33,7 +33,7 @@ def recordings(bundle_folder, limit: int | None) -> list:
 def score(bundle_folder, results: dict, limit: int | None) -> dict:
     """results: {sequence: [DetectionResult]}, with candidates kept. Only the frames fed count:
     a recording cut by limit is scored on its first frames, one not reached not at all."""
-    from tools.cruw_scoring import cruw_scores
+    from tools.scoring.cruw_scoring import cruw_scores
     post = json.loads((Path(bundle_folder) / "bundle.json").read_text())["postprocessing"]
     truth = _ground_truth(bundle_folder)
     ground_truth, candidates = {}, {}

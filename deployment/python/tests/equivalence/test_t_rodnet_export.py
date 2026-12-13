@@ -30,7 +30,7 @@ def exported(tmp_path_factory):
     os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost/postgres")
 
     from detection_vis_backend.train.inference_cost import find_checkpoint
-    from tools.export_t_rodnet_cruw import RUN, build_network, export_onnx
+    from tools.exporters.export_t_rodnet_cruw import RUN, build_network, export_onnx
 
     run_dir = Path(env["MODEL_ROOTDIR"]) / RUN
     if not run_dir.is_dir():
@@ -66,7 +66,7 @@ def bundles(tmp_path_factory):
     the reference evaluation."""
     import torch
     from tools.env import repo_env
-    from tools.export_t_rodnet_cruw import RUN, build_network, export_bundles
+    from tools.exporters.export_t_rodnet_cruw import RUN, build_network, export_bundles
 
     env = repo_env()
     for key in ("DATASET_ROOTDIR", "MODEL_ROOTDIR"):
@@ -136,7 +136,7 @@ def test_calibration_avoids_test_sequences(bundles):
 def test_pytorch_and_onnx_agree_through_the_pipeline(bundles, which):
     from radar_detector import Detector
     from radar_detector.bundle import load_bundle
-    from tools.export_t_rodnet_cruw import pytorch_pipeline
+    from tools.exporters.export_t_rodnet_cruw import pytorch_pipeline
     from tools.sources.cruw_source import CruwSource
 
     net, eval_dir, stream_dir = bundles

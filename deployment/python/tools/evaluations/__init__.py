@@ -6,7 +6,7 @@ A module provides:
     score(bundle_folder, results, limit)    {name: [DetectionResult]} -> the reference metrics
     replay_frames(sequence)                 the frames of one recording, for replay"""
 
-SUPPORTED = {("T_FFTRadNet", "RADIal"): "radial", ("T_RODNet", "CRUW"): "cruw"}
+SUPPORTED = {("T_FFTRadNet", "RADIal"): "radial_evaluation", ("T_RODNet", "CRUW"): "cruw_evaluation"}
 
 
 def evaluation_for(network: str, dataset: str):

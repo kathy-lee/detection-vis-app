@@ -92,7 +92,7 @@ def reference_accuracy(net, bundle) -> dict:
     """FP32 PyTorch over the test recordings through the bundle's own temporal setting, each
     recording reset before and flushed after; frames never predicted count as empty."""
     import torch
-    from tools.evaluations import cruw as evaluation
+    from tools.evaluations import cruw_evaluation as evaluation
 
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -129,7 +129,7 @@ def write_calibration_windows(sequences: list, root: Path, path: Path) -> None:
 
 
 def postprocessing(train_config: dict, root: Path) -> dict:
-    from tools.cruw_scoring import OBJECT_SIZES, grids
+    from tools.scoring.cruw_scoring import OBJECT_SIZES, grids
     radar = json.loads((root / "sensor_config_rod2021.json").read_text())["radar_cfg"]
     rng, agl = grids(radar)
     return {"peak_threshold": train_config["peak_thres"], "ols_threshold": train_config["ols_thres"],

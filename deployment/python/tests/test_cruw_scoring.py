@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tools.cruw_scoring import CLASSES, cruw_scores, grids
+from tools.scoring.cruw_scoring import CLASSES, cruw_scores, grids
 from tools.sources.cruw_source import TEST_SEQUENCES, load_annotations
 
 RANGE_GRID = np.linspace(0.5, 26.0, 128)

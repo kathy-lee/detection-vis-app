@@ -38,7 +38,7 @@ def reference():
 
     from detection_vis_backend.datasets.utils import confmap2ra
     from detection_vis_backend.train.inference_cost import find_checkpoint
-    from tools.export_t_rodnet_cruw import RUN, build_network
+    from tools.exporters.export_t_rodnet_cruw import RUN, build_network
 
     run_dir = Path(env["MODEL_ROOTDIR"]) / RUN
     if not run_dir.is_dir():
