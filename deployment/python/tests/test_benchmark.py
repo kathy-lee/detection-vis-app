@@ -1,10 +1,14 @@
 import contextlib
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 import radar_detector
 from radar_detector.errors import EngineError
+from radar_detector.results import DetectionResult, StageTimes
+from tools.sources.frame import Frame
 from tools import benchmark, metrics
 from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop, settings
 from tools.evaluations.paths import evaluation_dir, ground_truth_path
@@ -64,8 +68,12 @@ def test_frames_closed_when_detection_fails(tmp_path, monkeypatch):
 
     class FailingDetector:
         load_seconds, backend_options = 0.0, {}
+        bundle = single_frame_bundle()
 
         def __init__(self, *args, **kwargs):
+            pass
+
+        def reset(self):
             pass
 
         def detect(self, *args, **kwargs):
@@ -77,6 +85,164 @@ def test_frames_closed_when_detection_fails(tmp_path, monkeypatch):
     with pytest.raises(BackendError):
         benchmark.run_setting(str(bundle), "onnx", "fp32", 0, 5.0, None)
     assert closed == [True]
+
+
+def single_frame_bundle():
+    return SimpleNamespace(network="T_FFTRadNet", dataset="RADIal", raw={},
+                           temporal=SimpleNamespace(window=1, frame_period_s=None))
+
+
+def window_bundle():
+    block = {"window": 16, "stride": 8, "covers": "all", "combine": "mean", "fill": "none",
+             "frame_period_s": 1 / 30}
+    return SimpleNamespace(network="T_RODNet", dataset="CRUW", raw={"temporal": block},
+                           temporal=SimpleNamespace(window=16, frame_period_s=1 / 30))
+
+
+class NoGpu:
+    peak_mb = 0.0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def described(frame_id, delay):
+    return DetectionResult(frame_id=frame_id, timestamp=None, detections=[], maps={},
+                           stage_times=StageTimes(0.0, 0.0, 0.0), candidates=np.zeros((0, 4)),
+                           delay_frames=delay)
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    """A window-model run over recordings A (frames a0, a1) and B (frame b0), with a fake
+    detector that plays a script: per input frame, its inference time and the results
+    (described frame, delay) it returns; flush returns each recording's last frame."""
+    from tools import evaluations
+    from tools.sources import read_ahead
+
+    script = {"a0": (0.0, []), "a1": (0.02, [("a0", 1)]), "b0": (0.04, [])}
+    flushes = {"A": [("a1", 0)], "B": [("b0", 0)]}
+    run = SimpleNamespace(calls=[], scored=None)
+
+    class ScriptedDetector:
+        load_seconds, backend_options = 0.0, {}
+        bundle = window_bundle()
+
+        def __init__(self, *args, **kwargs):
+            run.kwargs = kwargs
+            self.recording = None
+
+        def reset(self):
+            run.calls.append("reset")
+
+        def detect(self, data, frame_id, keep_candidates=False, **kwargs):
+            run.calls.append("detect")
+            self.recording = "A" if frame_id.startswith("a") else "B"
+            inference_s, out = script[frame_id]
+            self.last_call = StageTimes(0.001, inference_s, 0.004 if inference_s else 0.0)
+            return [described(f, d) for f, d in out]
+
+        def flush(self, keep_candidates=False):
+            run.calls.append("flush")
+            return [described(f, d) for f, d in flushes[self.recording]]
+
+    def frames(ids):
+        return [Frame(frame_id=i, timestamp=None, data=np.zeros(1), read_s=0.002) for i in ids]
+
+    def ahead(source, depth):
+        yield from source
+
+    def score(folder, results, limit):
+        run.scored = {name: [r.frame_id for r in rs] for name, rs in results.items()}
+        return {"AP": 80.0, "AR": 85.0}
+
+    evaluation = SimpleNamespace(recordings=lambda folder, limit: [("A", frames(["a0", "a1"])), ("B", frames(["b0"]))],
+                                 score=score)
+    monkeypatch.setattr(evaluations, "evaluation_for", lambda network, dataset: evaluation)
+    monkeypatch.setattr(read_ahead, "read_ahead", ahead)
+    monkeypatch.setattr(radar_detector, "Detector", ScriptedDetector)
+    monkeypatch.setattr(metrics, "GpuMemoryPeak", NoGpu)
+    return run
+
+
+def test_recordings_are_reset_and_flushed(scripted):
+    benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    assert scripted.calls == ["reset", "detect", "detect", "flush", "reset", "detect", "flush"]
+
+
+def test_flushed_results_are_scored(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    assert scripted.scored == {"A": ["a0", "a1"], "B": ["b0"]}
+    assert row["scores"] == {"AP": 80.0, "AR": 85.0} and row["frames"] == 3
+
+
+def test_inference_latency_counts_only_inference_frames(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    # a0 filled the window without inference; a1 and b0 ran it (20 and 40 ms)
+    assert row["latency_ms"]["inference"]["median"] == pytest.approx(30.0)
+    assert row["latency_ms"]["postprocess"]["median"] == pytest.approx(4.0)
+    assert row["latency_ms"]["preprocess"]["median"] == pytest.approx(1.0)
+    assert row["library_ms"]["max"] == pytest.approx(45.0)
+
+
+def test_result_time_adds_the_delay(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    # only a1's result for a0 (delay 1) is timed: flushed results never waited for a frame
+    assert row["delay_frames"] == {"median": 1.0, "max": 1}
+    assert row["result_ms"]["median"] == pytest.approx(1000 / 30 + 2.0 + 25.0)
+
+
+def test_window_store_reaches_the_detector(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None, window_store="device")
+    assert scripted.kwargs["window_store"] == "device" and row["window_store"] == "device"
+
+
+def test_rate_from_frame_period():
+    config = {"rate_hz": 5}
+    assert benchmark.sensor_rate(None, {"frame_period_s": 1 / 30}, config) == pytest.approx(30.0)
+    assert benchmark.sensor_rate(10.0, {"frame_period_s": 1 / 30}, config) == 10.0
+    assert benchmark.sensor_rate(None, None, config) == 5
+    assert benchmark.sensor_rate(None, {"frame_period_s": None}, config) == 5
+
+
+def report_with(rows, **extra):
+    return {"bundle": {"network": "T_FFTRadNet", "dataset": "RADIal", "training_run": "run", "epoch": 131},
+            "reference": REFERENCE, "rate_hz": 5, "environment": {"gpu": "RTX 3090"}, "date": "2026-12-03",
+            "rows": rows, **extra}
+
+
+def measured_row(**extra):
+    latency = {s: {"median": 10.0, "p95": 12.0, "p99": 15.0} for s in benchmark.STAGES}
+    return {"backend": "onnx", "precision": "fp32", "result": "PASS",
+            "accuracy": evaluate_row(REFERENCE, REFERENCE, drops()), "latency_ms": latency, "fps": 100.0,
+            "deadline_miss_rate": 0.0, "peak_gpu_mb": 900.0, "peak_rss_mb": 1500.0, "load_s": 2.0,
+            "frames": 1035, "backend_options": {}, **extra}
+
+
+def test_single_frame_report_is_unchanged():
+    md = render_markdown(report_with([measured_row()], temporal=None))
+    headings = [line for line in md.splitlines() if line.startswith("#")]
+    assert headings == ["# Benchmark: T_FFTRadNet / RADIal", "## Accuracy",
+                        "## Latency (ms, median / p95 / p99) and resources"]
+    assert "Deadline at 5 Hz = 200 ms per frame." in md
+    assert "emporal" not in md and "delay" not in md.lower()
+
+
+def test_window_report_shows_setting_and_delay():
+    summary = {"median": 40.0, "p95": 50.0, "p99": 55.0, "mean": 41.0, "max": 60.0}
+    row = measured_row(delay_frames={"median": 11.5, "max": 15}, result_ms=summary, library_ms=summary)
+    block = {"window": 16, "stride": 8, "covers": "all", "combine": "mean", "fill": "none", "frame_period_s": 1 / 30}
+    md = render_markdown(report_with([row], temporal=block, window_store="host", rate_hz=30.0))
+    assert "Deadline at 30 Hz = 33.3 ms per frame." in md
+    temporal = next(line for line in md.splitlines() if line.startswith("Temporal:"))
+    assert "window 16" in temporal and "stride 8" in temporal and "covers all" in temporal
+    assert "combine mean" in temporal and "window store host" in temporal
+    assert "## Delay and result time" in md
+    delay = next(line for line in md.splitlines() if line.startswith("| onnx | fp32 | 11.5 / 15"))
+    assert "40.0 / 50.0 / 55.0" in delay
 
 
 def test_report_md_lists_failed_row_and_tensorrt_options():

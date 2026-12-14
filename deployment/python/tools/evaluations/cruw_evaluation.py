@@ -46,5 +46,32 @@ def score(bundle_folder, results: dict, limit: int | None) -> dict:
     return cruw_scores(candidates, ground_truth, post["range_grid_m"], post["azimuth_grid_rad"])
 
 
+def calibration_inputs(bundle):
+    """One network input per listed (sequence, start_frame): the 16 frames from start_frame,
+    each preprocessed into its window slot. float32 (windows, 2, 16, 128, 128)."""
+    import csv
+
+    import numpy as np
+    from radar_detector.networks import module_for
+    from tools.evaluations.paths import calibration_ids_path
+
+    with open(calibration_ids_path(bundle.folder), newline="") as f:
+        starts = [(row["sequence"], int(row["start_frame"])) for row in csv.DictReader(f)]
+    module = module_for(bundle.network, bundle.dataset)
+    shape = module.network_input_shape(bundle.preprocessing)
+    axis, window = module.WINDOW_AXIS, shape[module.WINDOW_AXIS]
+    windows = np.empty((len(starts), *shape[1:]), np.float32)
+    root = cruw_source.default_root()
+    for k, (sequence, start) in enumerate(starts):
+        frames = list(cruw_source.CruwSource(sequence, root=root, limit=window, start=start))
+        if len(frames) != window:
+            raise RuntimeError(f"{sequence} has {len(frames)} frames from {start}, a window needs {window}")
+        for j, frame in enumerate(frames):
+            # the frame's slot as a view into the window, (1, channels, ...) as in the library
+            slot = windows[(slice(k, k + 1),) + (slice(None),) * (axis - 1) + (j,)]
+            module.preprocess(frame.data, bundle.preprocessing, slot)
+    return windows
+
+
 def replay_frames(sequence: str | None):
     return cruw_source.CruwSource(sequence or cruw_source.TEST_SEQUENCES[0])

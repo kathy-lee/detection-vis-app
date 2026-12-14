@@ -23,12 +23,13 @@ def default_root() -> Path:
 
 
 class CruwSource:
-    def __init__(self, sequence: str, root: Path | None = None, limit: int | None = None):
+    def __init__(self, sequence: str, root: Path | None = None, limit: int | None = None, start: int = 0):
+        """start: the position in the recording of the first frame read; limit: how many."""
         self.sequence = sequence
         self.folder = Path(root if root is not None else default_root()) / "TRAIN_RAD_H" / sequence / "RADAR_RA_H"
         if not self.folder.is_dir():
             raise ValueError(f"no CRUW recording at {self.folder}")
-        ids = sorted(int(name[:-len(CHIRP_SUFFIX)]) for name in os.listdir(self.folder) if name.endswith(CHIRP_SUFFIX))
+        ids = sorted(int(name[:-len(CHIRP_SUFFIX)]) for name in os.listdir(self.folder) if name.endswith(CHIRP_SUFFIX))[start:]
         self.frame_ids = ids[:limit] if limit is not None else ids
 
     def __len__(self):

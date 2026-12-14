@@ -10,13 +10,14 @@ The process:
 4. After each model, list it under files in bundle.json and add its precision record.
 5. Delete the calibration .npz, also when a step fails, unless --keep-calibration is given.
 
-The calibration frames are the training frames the export chose (<bundle>_evaluation/
-calibration_sample_ids.csv), preprocessed as the library does and written as one .npz under
-TMP_ROOTDIR/calibration/. The models themselves are made by deployment/modelopt/modelopt_convert.py
-in its own environment, because ModelOpt pins an ONNX Runtime and an onnx this library does not use.
-INT8 needs the FP16 record for its FP32 nodes: made in the same run or present already."""
+The calibration inputs come from the training frames the export chose (<bundle>_evaluation/
+calibration_sample_ids.csv): for a single-frame model one frame each, for a window model the
+window starting at each listed frame. They are preprocessed as the library does and written as
+one .npz under TMP_ROOTDIR/calibration/. The models themselves are made by
+deployment/modelopt/modelopt_convert.py in its own environment, because ModelOpt pins an ONNX
+Runtime and an onnx this library does not use. INT8 needs the FP16 record for its FP32 nodes:
+made in the same run or present already."""
 import argparse
-import csv
 import datetime
 import hashlib
 import json
@@ -28,9 +29,7 @@ import numpy as np
 import onnx
 
 from radar_detector.bundle import load_bundle
-from radar_detector.networks import module_for
 from tools.env import repo_env
-from tools.evaluations.paths import calibration_ids_path
 
 MODELOPT_DIR = Path(__file__).resolve().parents[2] / "modelopt"
 FILES = {"fp16": "model_fp16.onnx", "int8": "model_int8.onnx"}
@@ -49,17 +48,11 @@ def calibration_path(bundle_dir: Path) -> Path:
 
 
 def calibration_frames(bundle) -> np.ndarray:
-    """The calibration frames read from the dataset and preprocessed into network input:
-    float32 (frames, *network input shape without its batch axis)."""
-    from tools.sources.radial_source import RadialSource
-    with open(calibration_ids_path(bundle.folder), newline="") as f:
-        ids = [int(row["sample_id"]) for row in csv.DictReader(f)]
-    module = module_for(bundle.network, bundle.dataset)
-    frames = np.empty((len(ids), *module.network_input_shape(bundle.preprocessing)[1:]), np.float32)
-    for k, frame in enumerate(RadialSource(sample_ids=ids)):
-        # fills frames[k] in place, or returns a view of the frame when the layout is in the graph
-        frames[k:k + 1] = module.preprocess(frame.data, bundle.preprocessing, frames[k:k + 1])
-    return frames
+    """The calibration inputs read from the dataset and preprocessed into network input, as the
+    dataset's evaluation module builds them: float32 (inputs, *network input shape without its
+    batch axis)."""
+    from tools import evaluations
+    return evaluations.evaluation_for(bundle.network, bundle.dataset).calibration_inputs(bundle)
 
 
 def run_maker(precision: str, onnx_in: Path, calibration: Path, onnx_out: Path, keep_fp32: list[str]) -> dict:

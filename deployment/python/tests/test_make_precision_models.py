@@ -131,6 +131,20 @@ def test_int8_without_fp16_refused(bundle, maker):
     assert maker.calls == []
 
 
+def test_calibration_frames_come_from_the_dataset_evaluation(monkeypatch):
+    from types import SimpleNamespace
+    from tools import evaluations
+    asked = []
+
+    def evaluation_for(network, dataset):
+        asked.append((network, dataset))
+        return SimpleNamespace(calibration_inputs=lambda bundle: np.ones((2, 3), np.float32))
+
+    monkeypatch.setattr(evaluations, "evaluation_for", evaluation_for)
+    frames = make_precision_models.calibration_frames(SimpleNamespace(network="T_RODNet", dataset="CRUW"))
+    assert asked == [("T_RODNet", "CRUW")] and frames.shape == (2, 3)
+
+
 def test_unknown_precision_refused(bundle, maker):
     with pytest.raises(SystemExit, match="fp8"):
         make_precision_models.make(bundle, ["fp8"])

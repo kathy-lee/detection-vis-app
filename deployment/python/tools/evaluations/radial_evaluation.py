@@ -31,6 +31,25 @@ def score(bundle_folder, results: dict, limit: int | None) -> dict:
                          [r.maps["freespace"] for r in played], list(gt["freespace"][:n]))
 
 
+def calibration_inputs(bundle):
+    """The calibration frames preprocessed into network input: float32 (frames, *network
+    input shape without its batch axis)."""
+    import csv
+
+    from radar_detector.networks import module_for
+    from tools.evaluations.paths import calibration_ids_path
+    from tools.sources.radial_source import RadialSource
+
+    with open(calibration_ids_path(bundle.folder), newline="") as f:
+        ids = [int(row["sample_id"]) for row in csv.DictReader(f)]
+    module = module_for(bundle.network, bundle.dataset)
+    frames = np.empty((len(ids), *module.network_input_shape(bundle.preprocessing)[1:]), np.float32)
+    for k, frame in enumerate(RadialSource(sample_ids=ids)):
+        # fills frames[k] in place, or returns a view of the frame when the layout is in the graph
+        frames[k:k + 1] = module.preprocess(frame.data, bundle.preprocessing, frames[k:k + 1])
+    return frames
+
+
 def replay_frames(sequence: str | None):
     from tools.sources.radial_source import RadialSource
     return RadialSource(sequence=sequence or DEFAULT_SEQUENCE)
