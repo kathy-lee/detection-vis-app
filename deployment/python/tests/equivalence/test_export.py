@@ -40,7 +40,7 @@ def test_bundle_loads_and_records_provenance(exported):
 @pytest.mark.dataset
 def test_ground_truth_follows_the_run_split(exported):
     import pandas as pd
-    from tools.evaluation import ground_truth_path
+    from tools.evaluations.paths import ground_truth_path
     run_dir, folder = exported
     assert not (folder / "evaluation").exists(), "evaluation data must stay out of the bundle"
     gt = np.load(ground_truth_path(folder), allow_pickle=True)
@@ -53,7 +53,7 @@ def test_ground_truth_follows_the_run_split(exported):
 @pytest.mark.dataset
 def test_calibration_ids_written(exported):
     import pandas as pd
-    from tools.evaluation import calibration_ids_path, ground_truth_path
+    from tools.evaluations.paths import calibration_ids_path, ground_truth_path
     _, folder = exported
     ids = pd.read_csv(calibration_ids_path(folder))["sample_id"].tolist()
     assert len(ids) == 256 and len(set(ids)) == 256
@@ -66,7 +66,7 @@ def test_graph_input_transform_matches_numpy(tmp_path):
     import onnxruntime
     import torch
     from radar_detector.networks.t_fftradnet import radial
-    from tools.export_transforms.t_fftradnet_radial import with_input_transform
+    from tools.exporters.t_fftradnet_radial_transforms import with_input_transform
 
     rng = np.random.default_rng(0)
     mean = list(rng.standard_normal(32) * 100)
@@ -100,7 +100,7 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     from radar_detector import Detector
     from radar_detector.networks.t_fftradnet import radial
     from tools.exporters.export_t_fftradnet_radial import STATISTICS, build_network
-    from tools.export_transforms.t_fftradnet_radial import with_input_transform
+    from tools.exporters.t_fftradnet_radial_transforms import with_input_transform
     from detection_vis_backend.train.inference_cost import find_checkpoint
     import json
 
@@ -114,7 +114,7 @@ def test_onnx_detections_equal_the_pytorch_network(exported):
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
     detector = Detector(folder, warmup_frames=1)
-    from tools.evaluation import ground_truth_path
+    from tools.evaluations.paths import ground_truth_path
     gt = np.load(ground_truth_path(folder), allow_pickle=True)
     root = Path(os.environ["DATASET_ROOTDIR"]) / "radial" / "RADIal-labeled" / "radar_FFT"
     assert detector.bundle.preprocessing["in_graph"] == ["layout", "normalize"]

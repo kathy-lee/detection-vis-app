@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.evaluation import benchmark_dir, ground_truth_path
+from tools.evaluations.paths import benchmark_dir, ground_truth_path
 
 SETTINGS = Path(__file__).with_name("benchmark_settings.json")
 STAGES = ("read", "wait", "preprocess", "inference", "postprocess", "total")

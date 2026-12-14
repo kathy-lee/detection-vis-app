@@ -5,10 +5,14 @@ import numpy as np
 import pytest
 
 from radar_detector.results import DetectionResult, StageTimes
-from tools.evaluation import cruw_ground_truth_path
-from tools.evaluations import evaluation_for
-from tools.evaluations import cruw_evaluation, radial_evaluation
+from tools.evaluations import cruw_evaluation, evaluation_for, radial_evaluation
+from tools.evaluations.paths import calibration_ids_path, cruw_ground_truth_path
 from tools.sources import cruw_source
+
+
+def test_calibration_ids_beside_the_bundle(tmp_path):
+    path = calibration_ids_path(tmp_path / "bundles" / "run")
+    assert path == tmp_path / "bundles" / "run_evaluation" / "calibration_sample_ids.csv"
 
 
 def test_evaluation_for_known():

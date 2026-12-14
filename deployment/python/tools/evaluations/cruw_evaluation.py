@@ -3,7 +3,7 @@ its first frame; scored by object location similarity as the app scores them."""
 import json
 from pathlib import Path
 
-from tools.evaluation import cruw_ground_truth_path
+from tools.evaluations.paths import cruw_ground_truth_path
 from tools.sources import cruw_source
 
 

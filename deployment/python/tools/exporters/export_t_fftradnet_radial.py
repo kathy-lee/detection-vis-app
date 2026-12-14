@@ -13,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.evaluation import calibration_ids_path, evaluation_dir, ground_truth_path
-from tools.export import REPO, git_state, load_run, select_calibration, sha256, subset_parser
+from tools.evaluations.paths import calibration_ids_path, evaluation_dir, ground_truth_path
+from tools.exporters.common import REPO, git_state, load_run, select_calibration, sha256, subset_parser
 
 logger = logging.getLogger("export")
 
@@ -141,7 +141,7 @@ def export_bundle(run_dir: Path, epoch: int | None, out_dir: Path, reference: bo
     logger.info("exporting %s epoch %d to %s", run_dir.name, epoch, out_dir)
     stats = json.loads(STATISTICS.read_text())["RADIal"]["RD"]
     if input_transform == "graph":
-        from tools.export_transforms.t_fftradnet_radial import with_input_transform
+        from tools.exporters.t_fftradnet_radial_transforms import with_input_transform
         export_onnx(with_input_transform(net, stats, layout=True).eval(), out_dir / "model.onnx", opset,
                     input_shape=(1, 512, 256, 16, 2))
         preprocessing = {"in_graph": ["layout", "normalize"]}

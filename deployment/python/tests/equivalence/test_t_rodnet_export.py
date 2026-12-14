@@ -120,7 +120,7 @@ def test_grids_equal_the_app(bundles):
 @pytest.mark.dataset
 def test_calibration_avoids_test_sequences(bundles):
     import pandas as pd
-    from tools.evaluation import calibration_ids_path
+    from tools.evaluations.paths import calibration_ids_path
     from tools.sources.cruw_source import TEST_SEQUENCES
     _, eval_dir, stream_dir = bundles
     rows = pd.read_csv(calibration_ids_path(eval_dir))

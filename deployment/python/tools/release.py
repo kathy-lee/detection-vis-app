@@ -247,7 +247,7 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
 
 
 def newest_report(bundle_dir) -> Path:
-    from tools.evaluation import benchmark_dir
+    from tools.evaluations.paths import benchmark_dir
     reports = sorted(benchmark_dir(bundle_dir).glob("*/report.json"), key=lambda p: p.parent.name)
     if not reports:
         raise SystemExit(f"no benchmark report under {benchmark_dir(bundle_dir)}; run tools.benchmark first")

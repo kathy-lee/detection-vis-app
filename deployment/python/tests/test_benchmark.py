@@ -7,7 +7,7 @@ import radar_detector
 from radar_detector.errors import EngineError
 from tools import benchmark, metrics
 from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop, settings
-from tools.evaluation import evaluation_dir, ground_truth_path
+from tools.evaluations.paths import evaluation_dir, ground_truth_path
 
 ALL_FILES = {"model.onnx", "model_fp16.onnx", "model_int8.onnx"}
 

@@ -30,7 +30,7 @@ import onnx
 from radar_detector.bundle import load_bundle
 from radar_detector.networks import module_for
 from tools.env import repo_env
-from tools.evaluation import calibration_ids_path
+from tools.evaluations.paths import calibration_ids_path
 
 MODELOPT_DIR = Path(__file__).resolve().parents[2] / "modelopt"
 FILES = {"fp16": "model_fp16.onnx", "int8": "model_int8.onnx"}

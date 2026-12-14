@@ -14,7 +14,7 @@ import numpy as np
 from radar_detector.bundle import load_bundle
 from radar_detector.networks.t_fftradnet import radial
 from tools import metrics
-from tools.evaluation import ground_truth_path
+from tools.evaluations.paths import ground_truth_path
 
 STEPS = ("real_copy", "imag_copy", "subtract", "divide", "whole")
 

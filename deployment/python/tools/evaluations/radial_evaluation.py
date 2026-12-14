@@ -1,7 +1,7 @@
 """RADIal: one recording, "test", the frames listed in the bundle's ground truth file."""
 import numpy as np
 
-from tools.evaluation import ground_truth_path
+from tools.evaluations.paths import ground_truth_path
 
 DEFAULT_SEQUENCE = "RECORD@2020-11-22_12.45.05"  # the first of RADIal's test sequences
 

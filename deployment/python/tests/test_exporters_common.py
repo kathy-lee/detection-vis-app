@@ -1,7 +1,4 @@
-from pathlib import Path
-
-from tools.evaluation import calibration_ids_path
-from tools.export import select_calibration
+from tools.exporters.common import select_calibration
 
 
 def test_select_calibration_even_and_deterministic():
@@ -19,8 +16,3 @@ def test_select_calibration_short_split():
 
 def test_select_calibration_follows_split_order_not_position():
     assert select_calibration([30, 10, 20], n=2) == [10, 30]
-
-
-def test_calibration_ids_beside_the_bundle():
-    path = calibration_ids_path(Path("/m/bundles/run"))
-    assert path == Path("/m/bundles/run_evaluation/calibration_sample_ids.csv")
