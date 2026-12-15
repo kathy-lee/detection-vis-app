@@ -64,6 +64,22 @@ def test_fp16_keeps_large_node_fp32(tmp_path, calibration):
     assert conv_weight_type(out, "conv1") == TensorProto.FLOAT16
 
 
+def test_keep_fp32_combines_with_measured_nodes(tmp_path, calibration):
+    make_two_conv(tmp_path / "in.onnx", conv2_weight=10.0)
+    record = make_fp16(str(tmp_path / "in.onnx"), str(calibration), str(tmp_path / "out.onnx"),
+                       keep_fp32=["conv1"])
+    assert set(record["fp32_nodes"]) == {"conv1", "conv2"}
+    assert set(record["measured"]) == {"conv2"}
+    assert record["settings"]["keep_fp32"] == ["conv1"]
+
+
+def test_keep_fp32_rejects_unknown_name(tmp_path, calibration):
+    make_two_conv(tmp_path / "in.onnx")
+    with pytest.raises(ValueError, match="missing"):
+        make_fp16(str(tmp_path / "in.onnx"), str(calibration), str(tmp_path / "out.onnx"), ["missing"])
+    assert not (tmp_path / "out.onnx").exists()
+
+
 def test_reference_absmax_covers_every_float_tensor(tmp_path, calibration):
     make_two_conv(tmp_path / "in.onnx", conv2_weight=10.0)
     stats = reference_absmax(str(tmp_path / "in.onnx"), str(calibration))
@@ -180,7 +196,11 @@ def test_cli_prints_record(tmp_path, calibration):
     make_two_conv(tmp_path / "in.onnx")
     result = subprocess.run(
         [sys.executable, str(HERE / "modelopt_convert.py"), "fp16", "--onnx", str(tmp_path / "in.onnx"),
-         "--calibration", str(calibration), "--out", str(tmp_path / "out.onnx")],
+         "--calibration", str(calibration), "--out", str(tmp_path / "out.onnx"), "--keep-fp32", "conv2"],
         capture_output=True, text=True, check=True)
     record = json.loads(result.stdout.strip().splitlines()[-1])
     assert set(record) == RECORD_KEYS
+    assert record["fp32_nodes"] == ["conv2"]
+    out = onnx.load(tmp_path / "out.onnx")
+    assert conv_weight_type(out, "conv1") == TensorProto.FLOAT16
+    assert conv_weight_type(out, "conv2") == TensorProto.FLOAT

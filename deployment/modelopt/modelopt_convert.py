@@ -5,7 +5,7 @@
         --keep-fp32 NODE ...
 
 FP16: the FP32 model runs on the calibration frames, one at a time; every node whose float inputs
-or outputs exceed DATA_MAX there stays FP32, and AutoCast turns the rest into FP16.
+or outputs exceed DATA_MAX there stays FP32, as do the nodes named in --keep-fp32.
 INT8: entropy calibration inserts QuantizeLinear/DequantizeLinear pairs; the nodes named in
 --keep-fp32 are neither quantized nor turned into FP16.
 
@@ -167,27 +167,37 @@ def nodes_over(model: onnx.ModelProto, stats: dict[str, float], limit: float) ->
     return over
 
 
-def make_fp16(onnx_in: str, calibration_npz: str, onnx_out: str) -> dict:
+def make_fp16(onnx_in: str, calibration_npz: str, onnx_out: str, keep_fp32: list[str] | None = None) -> dict:
     """Writes the FP16 model: runs the FP32 model on the calibration frames, keeps in FP32 every
-    node whose float inputs or outputs exceed DATA_MAX there, and lets AutoCast turn the rest into
+    node requested or whose float inputs or outputs exceed DATA_MAX, and lets AutoCast turn the rest into
     FP16 (AutoCast also keeps in FP32 a node whose weights exceed INIT_MAX). Returns the record,
     with the kept nodes and their measured largest values."""
     from modelopt.onnx.autocast.convert import convert_to_mixed_precision
+    requested = list(dict.fromkeys(keep_fp32 or []))
     with tempfile.TemporaryDirectory() as tmp:
         # folded first, so the range measurement and the conversion see the same graph
         source, folded = without_shape_branches(onnx_in, calibration_npz, tmp)
+        graph_model = onnx.load(source, load_external_data=False)
+        missing = set(requested) - {node.name for node in graph_model.graph.node}
+        if missing:
+            raise ValueError(f"unknown --keep-fp32 nodes after folding: {sorted(missing)}")
         stats = reference_absmax(source, calibration_npz)
-        over = nodes_over(onnx.load(source, load_external_data=False), stats, DATA_MAX)
+        over = nodes_over(graph_model, stats, DATA_MAX)
+        excluded = list(over) + [name for name in requested if name not in over]
         # data_max=inf switches off AutoCast's own reference run; the nodes it would find are passed in
         model = convert_to_mixed_precision(source, low_precision_type="fp16", data_max=np.inf,
                                            init_max=INIT_MAX, keep_io_types=True,
-                                           nodes_to_exclude=node_patterns(list(over)), providers=PROVIDERS)
-    onnx.save(model, onnx_out)
+                                           nodes_to_exclude=node_patterns(excluded), providers=PROVIDERS)
     kept = fp32_nodes(model)
+    if missing := set(requested) - set(kept):
+        raise ValueError(f"requested nodes did not produce FP32 outputs: {sorted(missing)}")
+    onnx.save(model, onnx_out)
     record = {"tool": "modelopt.autocast", "tool_version": modelopt.__version__,
               "settings": {"low_precision_type": "fp16", "data_max": DATA_MAX, "init_max": INIT_MAX,
                            "keep_io_types": True, "range_measured_on": "float tensors, frame by frame"},
               "fp32_nodes": kept, "measured": {name: over[name] for name in kept if name in over}}
+    if requested:
+        record["settings"]["keep_fp32"] = requested
     if folded:
         record["folded"] = folded
     return record
@@ -237,10 +247,10 @@ def main():
     parser.add_argument("--onnx", required=True, help="the FP32 model")
     parser.add_argument("--calibration", required=True, help=".npz of calibration frames")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--keep-fp32", nargs="*", default=[], help="int8: node names to leave in FP32")
+    parser.add_argument("--keep-fp32", nargs="+", default=[], help="exact node names to leave in FP32")
     args = parser.parse_args()
     if args.precision == "fp16":
-        record = make_fp16(args.onnx, args.calibration, args.out)
+        record = make_fp16(args.onnx, args.calibration, args.out, args.keep_fp32)
     else:
         record = make_int8(args.onnx, args.calibration, args.out, args.keep_fp32)
     print(json.dumps(record))

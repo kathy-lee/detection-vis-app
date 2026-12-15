@@ -31,7 +31,7 @@ class FakeMaker:
         if self.fail:
             raise RuntimeError("maker failed")
         shutil.copy(onnx_in, onnx_out)
-        nodes = ["big_conv"] if precision == "fp16" else list(keep_fp32)
+        nodes = ["big_conv", *keep_fp32] if precision == "fp16" else list(keep_fp32)
         return {"tool": "fake", "tool_version": "0", "settings": {}, "fp32_nodes": nodes,
                 "measured": {"big_conv": 600.0} if precision == "fp16" else {}}
 
@@ -93,6 +93,19 @@ def test_int8_excludes_fp16_fp32_nodes(bundle, maker):
     make_precision_models.make(bundle)
     assert [c["precision"] for c in maker.calls] == ["fp16", "int8"]
     assert maker.calls[0]["keep_fp32"] == [] and maker.calls[1]["keep_fp32"] == ["big_conv"]
+
+
+def test_cli_keep_fp32_inherited_by_int8(bundle, maker, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["make_precision_models", str(bundle), "--keep-fp32", "head.1", "head.2"])
+    make_precision_models.main()
+    assert maker.calls[0]["keep_fp32"] == ["head.1", "head.2"]
+    assert maker.calls[1]["keep_fp32"] == ["big_conv", "head.1", "head.2"]
+
+
+def test_keep_fp32_requires_fp16(bundle, maker):
+    with pytest.raises(SystemExit, match="--keep-fp32"):
+        make_precision_models.make(bundle, ["int8"], keep_fp32=["head"])
+    assert maker.calls == []
 
 
 def test_int8_alone_uses_the_recorded_fp16_nodes(bundle, maker):

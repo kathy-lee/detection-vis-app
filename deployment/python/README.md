@@ -184,11 +184,24 @@ The other commands, from `deployment/python`:
 
 Make the FP16 and INT8 model files and record them in `bundle.json` (runs NVIDIA Model
 Optimizer (ModelOpt) in the `deployment/modelopt` environment, on the 256 calibration frames;
-needs the GPU and the RADIal data):
+needs the GPU and the bundle's calibration dataset):
 
 ```
 cd deployment/python && uv run python -m tools.make_precision_models BUNDLE
 ```
+
+For an experiment, use `--keep-fp32` with one or more exact ONNX node names. For example,
+to keep T-RODNet's final convolution in FP32 for both reduced precisions, run from
+`deployment/python`:
+
+```
+uv run python -m tools.make_precision_models BUNDLE --keep-fp32 /body/swin_unet/convlast/Conv
+```
+
+The FP16 record lists the explicit requests in `settings.keep_fp32` and all retained
+nodes in `fp32_nodes`. INT8 inherits that list, including when built later with
+`--precisions int8`. Supply the flag each time you regenerate FP16 for this experiment.
+Regenerating FP16 alone removes the old INT8 entry from the bundle manifest.
 
 Build the TensorRT engines ahead of time (every precision the bundle has a file for):
 

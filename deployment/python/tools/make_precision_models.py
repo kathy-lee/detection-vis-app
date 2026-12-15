@@ -5,7 +5,7 @@ bundle.json with a precision record of how it was made.
 
 The process:
 1. Build the calibration .npz from the bundle's calibration frames.
-2. Run ModelOpt for FP16: AutoCast keeps in FP32 the nodes whose values are too large for FP16.
+2. Run ModelOpt for FP16: AutoCast keeps large values and nodes named in --keep-fp32 in FP32.
 3. Run ModelOpt for INT8, leaving in FP32 the nodes FP16 kept in FP32.
 4. After each model, list it under files in bundle.json and add its precision record.
 5. Delete the calibration .npz, also when a step fails, unless --keep-calibration is given.
@@ -74,11 +74,14 @@ def write_json_atomic(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def make(bundle_dir: Path, precisions: list[str] = ["fp16", "int8"], keep_calibration: bool = False) -> dict:
+def make(bundle_dir: Path, precisions: list[str] = ["fp16", "int8"], keep_calibration: bool = False,
+         keep_fp32: list[str] | None = None) -> dict:
     bundle_dir = Path(bundle_dir)
     unknown = [p for p in precisions if p not in FILES]
     if unknown:
         raise SystemExit(f"unknown precision {', '.join(unknown)}; choose from {', '.join(FILES)}")
+    if keep_fp32 and "fp16" not in precisions:
+        raise SystemExit("--keep-fp32 requires fp16 in --precisions; int8 inherits the FP16 record")
     bundle = load_bundle(bundle_dir)
     data = json.loads((bundle_dir / "bundle.json").read_text())
     artifacts = data["precision"]["artifacts"]
@@ -98,7 +101,7 @@ def make(bundle_dir: Path, precisions: list[str] = ["fp16", "int8"], keep_calibr
             if precision not in precisions:
                 continue
             name = FILES[precision]
-            keep = artifacts["fp16"]["fp32_nodes"] if precision == "int8" else []
+            keep = artifacts["fp16"]["fp32_nodes"] if precision == "int8" else (keep_fp32 or [])
             # written beside the final name and moved in only with its record, so the bundle never
             # lists a file whose checksum it does not hold
             partial = bundle_dir / f"{name}.tmp-{os.getpid()}"
@@ -132,10 +135,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--precisions", default="fp16,int8", help="comma-separated, from fp16,int8")
+    parser.add_argument("--keep-fp32", nargs="+", metavar="NODE",
+                        help="exact ONNX node names to keep in FP32 during FP16 conversion (inherited by INT8)")
     parser.add_argument("--keep-calibration", action="store_true",
                         help="keep the calibration .npz (about 4.3 GB for 256 RADIal frames)")
     args = parser.parse_args()
-    block = make(args.bundle, args.precisions.split(","), args.keep_calibration)
+    block = make(args.bundle, args.precisions.split(","), args.keep_calibration, args.keep_fp32)
     for precision, record in block["artifacts"].items():
         print(f"{precision}: {record['file']}, FP32 nodes {record['fp32_nodes'] or 'none'}, "
               f"measured {record['measured'] or '{}'}")
