@@ -338,3 +338,85 @@ PYTHONPATH=deployment/python .venv/bin/python -m pytest deployment/python/tests/
 The first set runs in the library's environment. The second compares the library's
 processing, scoring and exported model with the app's code, so it runs in the app's `.venv`;
 it needs the GPU and the RADIal and CRUW datasets.
+
+## Installation
+
+This guide uses the **T-RODNet CRUW eval** release as an example to show how to
+install `radar_detector` on Linux with `uv` and an NVIDIA GPU with a compatible
+driver. The wheel contains the library. The release supplies the model separately
+in `bundle/`.
+
+Allow approximately 7 GB of disk space for the Python environment, primarily for
+TensorRT, CUDA and cuDNN dependencies, plus additional space for the model bundle
+and locally built TensorRT engines.
+
+### Install the wheel and copy the bundle
+
+Run these commands in the same shell. Adjust `ROOT` and `RELEASE` to match
+your release location. Each run creates a fresh directory and leaves the
+original release untouched.
+
+```bash
+ROOT="$HOME/dataset/trained_models"
+BUNDLE_NAME="T_RODNet_CRUW_Oct-21-2026_10:04:46_eval"
+RELEASE="$ROOT/releases/radar_detector-0.2.0_${BUNDLE_NAME}_2026-12-16_15-48-58"
+
+TEST=$(mktemp -d "$ROOT/release-test.XXXXXXXX") &&
+cd "$TEST" &&
+uv venv --python 3.12.13 .venv &&
+uv pip install --python .venv/bin/python \
+    -c "$RELEASE/library/constraints.txt" "$RELEASE"/library/*.whl &&
+mkdir -p bundles &&
+cp -a "$RELEASE/bundle" bundles/eval
+```
+
+Check the dependencies and confirm that Python imports version `0.2.0` from
+the new environment's `.venv/lib/python3.12/site-packages/` directory.
+
+```bash
+uv pip check --python .venv/bin/python
+.venv/bin/python -I -c '
+from importlib.metadata import version
+import radar_detector
+print(version("radar-detector"))
+print(radar_detector.__file__)
+'
+```
+
+You can now use `Detector("bundles/eval", backend="tensorrt", precision="fp16")`
+from this directory. The first call to construct a TensorRT detector builds
+its engine in `bundles/eval/engine_cache/`.
+
+### Optional verification with the full benchmark
+
+The benchmark also needs the matching repository tools, the CRUW recordings
+under `$DATASET_ROOTDIR/CRUW`, and the ground truth generated during export.
+Adjust the paths below for your machine. Copy only `tools/` from the repository
+so the benchmark uses the installed library. The extra `nvidia-ml-py` package
+measures GPU memory during benchmarking.
+
+```bash
+REPO="$HOME/projects/detection-vis-app"
+export DATASET_ROOTDIR="$HOME/dataset"
+
+cp -a "$REPO/deployment/python/tools" .
+mkdir -p bundles/eval_evaluation
+cp "$ROOT/bundles/${BUNDLE_NAME}_evaluation/cruw_test_ground_truth.json" \
+    bundles/eval_evaluation/
+uv pip install --python .venv/bin/python nvidia-ml-py==13.615.71
+```
+
+Close other GPU-intensive applications before building the engines and running
+all five backend and precision combinations. The flags `-E -s` ignore Python
+environment variables such as `PYTHONPATH` and exclude user site-packages.
+
+```bash
+.venv/bin/python -E -s -m tools.build_engine bundles/eval &&
+.venv/bin/python -E -s -m tools.benchmark bundles/eval
+```
+
+Compare `report.md` and `report.json` under
+`bundles/eval_evaluation/benchmark/<timestamp>/` with the reports in
+`$RELEASE/acceptance/`. The release passed all five accuracy checks across
+4,394 frames. The report's `PASS` verdict covers accuracy only. Review latency
+and deadline misses separately.
