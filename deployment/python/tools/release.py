@@ -7,7 +7,7 @@ Before anything is written, the release is refused when the report was measured 
 files than the bundle holds, when no setting in it passes the accuracy tolerance, when the
 library or equivalence tests fail, or when the wheel holds anything but radar_detector.
 
-    <out>/radar_detector-<version>_<training run>_<date>/
+    <out>/radar_detector-<version>_<bundle folder name>_<date>/
         library/<wheel>
         library/constraints.txt   the exact package versions tested (uv pip install <wheel> -c constraints.txt)
         bundle/        bundle.json and the model files it lists (no engine cache: engines are
@@ -43,7 +43,12 @@ def _key(row) -> str:
 def check_report(bundle, report: dict) -> list[str]:
     """The reasons the report cannot accept this bundle; empty when it can."""
     problems = []
-    recorded = report.get("bundle", {}).get("files") or {}
+    header = report.get("bundle", {})
+    # Earlier window benchmarks recorded the setting only at the top level.
+    temporal = header.get("temporal", report.get("temporal"))
+    if temporal != bundle.raw.get("temporal") or report.get("temporal", temporal) != temporal:
+        problems.append("the report's temporal setting does not match the bundle")
+    recorded = header.get("files") or {}
     for name, entry in bundle.raw["files"].items():
         if name not in recorded:
             problems.append(f"{name} is not recorded in the report; benchmark this bundle again")
@@ -67,6 +72,7 @@ def recommended(report: dict) -> list[dict]:
 
 def release_record(library_version: str, bundle, report: dict, date: str) -> dict:
     return {"library_version": library_version, "date": date,
+            "bundle": bundle.folder.name, "temporal": bundle.raw.get("temporal"),
             "training_run": bundle.provenance["training_run"],
             "model_sha256": bundle.raw["files"]["model.onnx"]["sha256"],
             "recommended": {_key(row): row["latency_ms"]["total"]["median"] for row in recommended(report)}}
@@ -81,16 +87,66 @@ def _limit_line(row) -> str:
     return f"- {_key(row)}: {deltas} (tolerance {tolerance})"
 
 
+def _coverage_notes(contract) -> list[str]:
+    lines = []
+    if contract.fill == "none" and contract.window > 1:
+        lines.append(f"Recordings shorter than {contract.window} frames produce no results.")
+        first = min(contract.covers)
+        if first == 1:
+            lines.append("The first frame of each recording gets no result.")
+        elif first:
+            lines.append(f"The first {first} frames of each recording get no result.")
+    elif contract.fill == "repeat_first":
+        lines.append("The first window is padded with copies of the first frame.")
+    tail = contract.window - 1 - max(contract.covers)
+    if tail == 1:
+        lines.append("The last frame of each recording gets no result.")
+    elif tail:
+        lines.append(f"The last {tail} frames of each recording get no result.")
+    if contract.stride > 1:
+        extra = "additional " if tail else ""
+        unit = "frame" if contract.stride == 2 else "frames"
+        lines.append(f"Depending on the recording length, the window schedule can leave up to "
+                     f"{contract.stride - 1} {extra}{unit} at the end without a result.")
+    if contract.covers != tuple(range(contract.window)):
+        lines.append("Only the listed window positions can produce results. Positions are numbered from zero.")
+    return lines
+
+
+def _bundle_notes(bundle, report: dict) -> list[str]:
+    from tools.benchmark import temporal_line
+
+    lines = []
+    if "temporal" in bundle.raw:
+        lines += ["## Window and frame coverage", "",
+                  temporal_line(bundle.raw["temporal"], report.get("window_store")), "",
+                  *_coverage_notes(bundle.temporal), "",
+                  "Call `flush()` at the end of each recording to collect pending results.", ""]
+    published = bundle.provenance.get("published_accuracy")
+    if published:
+        metrics = ", ".join(f"{key} {value:.2f}" for key, value in published["metrics"].items())
+        status = "reproduced" if published["reproduced"] else "not reproduced"
+        lines += ["## Published accuracy", "",
+                  f"{published['source']} reports {metrics}. The reproduction status ({status}) "
+                  "applies to the published setting.", ""]
+        reference = bundle.provenance.get("reference_accuracy")
+        if reference:
+            scores = ", ".join(f"{key} {value:.2f}" for key, value in reference["metrics"].items())
+            lines += [f"The reference for this bundle is {scores}. Accuracy deltas below use this reference.", ""]
+    return lines
+
+
 def release_notes(library_version: str, bundle, report: dict, previous: dict | None) -> str:
     current = release_record(library_version, bundle, report, report.get("date", ""))
     run, epoch = bundle.provenance["training_run"], bundle.provenance["checkpoint"]["epoch"]
-    lines = [f"# radar_detector {library_version} with {run}", "",
+    lines = [f"# radar_detector {library_version} with {bundle.folder.name}", "",
              "## Versions", "",
              f"- library: radar_detector {library_version} (the wheel in library/)",
              f"- bundle: format version {bundle.raw['bundle_format_version']}, training run `{run}`, epoch {epoch}",
              f"- model.onnx sha256: {current['model_sha256'][:12]}",
              f"- pairing: this library version runs this bundle; accepted by the benchmark of "
              f"{report.get('date', '?')} (acceptance/report.md)", "",
+             *_bundle_notes(bundle, report),
              "## Install", "",
              "To reproduce the acceptance numbers, install with the versions it was measured with:", "",
              "    uv pip install library/*.whl -c library/constraints.txt", "",
@@ -112,6 +168,8 @@ def release_notes(library_version: str, bundle, report: dict, previous: dict | N
         lines.append("- first release")
     else:
         old_version = previous["library_version"]
+        if old_version.startswith("0.1.") and not library_version.startswith("0.1."):
+            lines.append("- detect() now returns a list. Iterate over it even for single-frame models.")
         lines.append(f"- library: {old_version} → {library_version}" if old_version != library_version
                      else f"- library: unchanged ({library_version})")
         old_sha, new_sha = previous["model_sha256"], current["model_sha256"]
@@ -186,8 +244,17 @@ def pinned_requirements(root: str = DISTRIBUTION) -> list[str]:
     return [f"{name}=={version}" for name, version in sorted(pins.items())]
 
 
-def previous_release(out_root: Path) -> dict | None:
-    records = [json.loads(p.read_text()) for p in Path(out_root).glob("*/release.json")]
+def previous_release(out_root: Path, bundle) -> dict | None:
+    """Legacy records identify single-frame bundles by training run alone."""
+    records = []
+    for path in Path(out_root).glob("*/release.json"):
+        record = json.loads(path.read_text())
+        if "bundle" in record:
+            matches = record["bundle"] == bundle.folder.name
+        else:
+            matches = "temporal" not in bundle.raw and record.get("training_run") == bundle.provenance["training_run"]
+        if matches:
+            records.append(record)
     return max(records, key=lambda r: r["date"]) if records else None
 
 
@@ -210,9 +277,9 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True) -> P
 
     version = importlib.metadata.version(DISTRIBUTION)
     now = datetime.datetime.now()
-    name = f"radar_detector-{version}_{bundle.provenance['training_run']}_{now:%Y-%m-%d_%H-%M-%S}"
+    name = f"radar_detector-{version}_{bundle.folder.name}_{now:%Y-%m-%d_%H-%M-%S}"
     out_root.mkdir(parents=True, exist_ok=True)
-    previous = previous_release(out_root)
+    previous = previous_release(out_root, bundle)
     # everything goes into a temporary folder, renamed at the end, so a failure leaves no release
     tmp = out_root / f"{name}.tmp-{os.getpid()}"
     try:

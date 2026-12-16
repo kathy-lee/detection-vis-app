@@ -8,10 +8,13 @@ the web app: no database, no web UI, no training workers. A model is handed over
 from radar_detector import Detector
 
 detector = Detector("/path/to/bundle", backend="onnx", precision="fp16")
-result = detector.detect(frame, frame_id=42, timestamp=8.4)   # frame: the bundle's input array
-result.detections      # [{"score", "class_id", "range_m", "azimuth_deg", "x_m", "y_m"}, ...]
-result.maps            # {"freespace": bool array (256, 224)}
-result.stage_times     # preprocess_s, inference_s, postprocess_s
+for sample in recording:  # sensor samples in acquisition order
+    results = detector.detect(sample.data, frame_id=sample.frame_id,
+                              timestamp=sample.timestamp, seq=sample.seq)
+    for result in results:
+        print(result.frame_id, result.delay_frames, result.detections)
+for result in detector.flush():
+    print(result.frame_id, result.delay_frames, result.detections)
 ```
 
 - **One Detector per thread.** A Detector reuses its buffers for every frame, so it must not
@@ -22,7 +25,8 @@ result.stage_times     # preprocess_s, inference_s, postprocess_s
   `EngineError` (TensorRT engine missing, stale or failed to build).
 - **Logging** goes through Python's `logging`; the library never prints.
 
-Supported so far: T-FFTRadNet on RADIal (RD input), on the GPU:
+The graphics processing unit (GPU) backends support T-FFTRadNet on RADIal
+(range-Doppler input) and T-RODNet on CRUW (range-azimuth input).
 
 | backend | precisions |
 |---|---|
@@ -104,11 +108,72 @@ What changes for the caller:
 
 - `detect()` returns a **list**. While the first window fills it is empty; later it may hold
   results for earlier frames (`DetectionResult.delay_frames` says how far back).
-- `flush()` at the end of a recording returns the frames still waiting; `reset()` drops them.
+- `flush()` returns pending results and resets the detector. Use `reset()` to discard
+  pending results and start a fresh recording.
 - Each result also says how many model runs predicted its frame (`n_predictions`) and whether
-  some were missing because of a gap (`partial`).
+  a gap reduced the available predictions or padding was used (`partial`). Natural
+  recording boundaries alone do not mark a result partial.
 - A single-frame bundle (window 1, as T-FFTRadNet) takes the same path and still returns
   exactly one result per call.
+
+`frame_id` is your label for the frame. Results carry that label and the original
+timestamp, even when they arrive later. Pass the sensor counter as `seq` so skipped
+frames remain visible. If both consecutive samples have counters, any increment other
+than one breaks the window. Otherwise, when the frame period is known, a timestamp
+that goes backwards or advances by more than 1.5 periods signals a gap. On a gap,
+`detect()` returns any pending results from the old window and starts a fresh one.
+Without counters or usable timestamps, call `flush()` or `reset()` at discontinuities.
+
+### Temporal settings in bundle.json
+
+Bundles without `temporal` use a single frame per call.
+
+| Field | Meaning |
+|---|---|
+| `window` | Number of consecutive frames the network consumes in one inference call. |
+| `stride` | Number of new frames between inference calls. |
+| `covers` | Predicted positions inside each window, either `"all"` or a list of zero-based indices. |
+| `combine` | Required only for overlapping predictions. Use `mean` or `max` for maps, `nms` for non-maximum suppression of detections, or `latest` to keep the newest prediction. |
+| `fill` | `none` waits for a full window. `repeat_first` pads the initial window with the first frame. |
+| `frame_period_s` | Optional interval in seconds between sensor frames, used for gap detection and default replay and benchmark rates. |
+
+### Choosing a T-RODNet bundle
+
+Both bundles use 16 frames at 30 Hz with `fill` set to `none`. They first produce
+results when frame 15 arrives, counting from zero.
+
+- **`_eval`** runs every eight frames, predicts all positions and averages overlapping
+  confidence maps before peak detection. Results normally arrive 8–15 frames later.
+  Flush the last predictions at the end. Up to seven trailing frames can fall outside
+  the last complete window and receive no prediction.
+- **`_stream`** runs every frame and predicts only position 15. The first 15 frames
+  of each uninterrupted sequence receive no prediction. Subsequent results describe
+  the current frame with zero additional frame delay.
+
+The following measurements cover 4,394 CRUW frames on the RTX 3090 with host storage
+and epoch 99. Average precision (AP) and average recall (AR) are percentages.
+The 99th percentile (p99) measures library time per input frame, excluding disk waits
+and the delay before a result becomes available.
+
+| Setting | Eval AP / AR | Stream AP / AR | Stream p99 (ms) |
+|---|---|---|---:|
+| PyTorch reference | 81.18 / 86.00 | 75.90 / 82.89 | — |
+| ONNX Runtime FP32 | 81.18 / 86.00 | 75.90 / 82.89 | 59.28 |
+| ONNX Runtime FP16 | 81.25 / 86.02 | 75.92 / 82.86 | 47.51 |
+| TensorRT FP32 | 81.18 / 86.00 | 75.90 / 82.89 | 32.22 |
+| TensorRT FP16 | 81.21 / 86.00 | 75.91 / 82.85 | 20.10 |
+| TensorRT INT8 | 80.93 / 85.62 | 76.21 / 82.82 | 19.54 |
+
+All five settings passed the one-point accuracy tolerance against their own bundle's
+reference. Using unrounded references, streaming costs 5.27 AP and 3.11 AR points
+relative to eval. The AP drop exceeds the five-point target by 0.27. All three TensorRT
+stream settings met the 33.3 ms p99 target on this machine.
+
+Host memory is the default window store. To keep the window on the GPU, pass
+`window_store="device"` to `Detector` or `--window-store device` to replay or benchmark.
+Device storage used 4 MB more GPU memory and saved 0.32 ms of median total time
+for TensorRT FP16 streaming. No setting saved more than 0.5 ms on both bundles.
+Single-frame models ignore the store selection.
 
 ## Environment (this PC)
 
@@ -146,18 +211,18 @@ MODEL_ROOTDIR/bundles/                     # not in git
 │   ├── model.onnx                         # the network, FP32
 │   ├── model_fp16.onnx                    # FP16, a few nodes kept FP32 (made by make_precision_models)
 │   ├── model_int8.onnx                    # INT8 with quantize/dequantize pairs (same)
-│   ├── model.pth                          # weights for the PyTorch backends (later)
+│   ├── model.pth                          # T-FFTRadNet weights only
 │   └── engine_cache/                      # TensorRT engines for this PC, rebuildable, not delivered
 └── <training run>_evaluation/             # about the bundle, never delivered
-    ├── radial_test_ground_truth.npz       # test frames' labels, written by export
-    ├── calibration_sample_ids.csv         # training frames for FP16 range checks and INT8 calibration
+    ├── radial_test_ground_truth.npz       # RADIal labels or cruw_test_ground_truth.json for CRUW
+    ├── calibration_sample_ids.csv         # training frames or window starts for calibration
     └── benchmark/<date>/                  # report.md and report.json of each benchmark run
 ```
 
 `deployment/bundle_schema.json` defines `bundle.json`; the library checks the format
 version, the schema and every file's checksum before it runs anything.
 
-`preprocessing.in_graph` says which input steps the model does itself: `["layout",
+For T-FFTRadNet, `preprocessing.in_graph` says which input steps the model does itself: `["layout",
 "normalize"]` (the default export: the model takes the stored frame as a float32 view),
 `["normalize"]`, or `[]` (the library does both and `preprocessing` holds `input_mean` and
 `input_std`). Those constants appear only when the normalisation is not in the graph, so it
@@ -169,7 +234,7 @@ Data locations come from the repository's `.env`. The tools are not part of the 
 package (the wheel holds `radar_detector` only), so they run from `deployment/python`, where
 Python finds the `tools` folder; only the export runs from the repository root.
 
-Export a training run (repository root, app `.venv`; the reference evaluation runs the 1035
+Export a T-FFTRadNet training run (repository root, app `.venv`; the reference evaluation runs the 1035
 test frames on the GPU). By default the input layout and normalisation are exported inside
 `model.onnx`, which then takes the stored frame as a float32 view, so the library's
 preprocessing only checks the frame and hands it over: on the RTX 3090 PC this cut TensorRT
@@ -180,19 +245,26 @@ FP16's preprocess + inference from 18.4 to 7.2 ms median at equal accuracy.
 .venv/bin/python deployment/python/tools/export.py T_FFTRadNet_RADIal_Nov-24-2026_22:01:40 --epoch 131
 ```
 
-The other commands, from `deployment/python`:
+Export both T-RODNet bundles from the repository root with the app environment.
+
+```bash
+.venv/bin/python deployment/python/tools/export.py T_RODNet_CRUW_Oct-21-2026_10:04:46 --epoch 99
+```
+
+For the remaining commands, change to `deployment/python` and replace `BUNDLE` with
+the desired bundle folder. Process `_eval` and `_stream` separately.
 
 Make the FP16 and INT8 model files and record them in `bundle.json` (runs NVIDIA Model
-Optimizer (ModelOpt) in the `deployment/modelopt` environment, on the 256 calibration frames;
+Optimizer (ModelOpt) in the `deployment/modelopt` environment, on calibration frames or windows;
 needs the GPU and the bundle's calibration dataset):
 
 ```
-cd deployment/python && uv run python -m tools.make_precision_models BUNDLE
+uv run python -m tools.make_precision_models BUNDLE
 ```
 
-For an experiment, use `--keep-fp32` with one or more exact ONNX node names. For example,
-to keep T-RODNet's final convolution in FP32 for both reduced precisions, run from
-`deployment/python`:
+**For both T-RODNet bundles, use the following command instead.** Keeping the final
+convolution in FP32 preserves small differences between neighbouring peaks. Rounding
+them to the same value can cause strict peak detection to discard both cells.
 
 ```
 uv run python -m tools.make_precision_models BUNDLE --keep-fp32 /body/swin_unet/convlast/Conv
@@ -200,20 +272,20 @@ uv run python -m tools.make_precision_models BUNDLE --keep-fp32 /body/swin_unet/
 
 The FP16 record lists the explicit requests in `settings.keep_fp32` and all retained
 nodes in `fp32_nodes`. INT8 inherits that list, including when built later with
-`--precisions int8`. Supply the flag each time you regenerate FP16 for this experiment.
+`--precisions int8`. Supply the flag each time you regenerate T-RODNet FP16.
 Regenerating FP16 alone removes the old INT8 entry from the bundle manifest.
 
 Build the TensorRT engines ahead of time (every precision the bundle has a file for):
 
 ```
-cd deployment/python && uv run python -m tools.build_engine BUNDLE [--precisions fp32,fp16,int8]
+uv run python -m tools.build_engine BUNDLE
 ```
 
-Replay a RADIal sequence at the radar's 5 frames per second, printing detections and stage
-times and logging them as JSON lines:
+Replay the first test recording at its default rate (5 Hz for RADIal, 30 Hz for CRUW).
+The log contains one JSON line per result, including results emitted by `flush()`.
 
 ```
-cd deployment/python && uv run python -m tools.replay BUNDLE --fps 5 --log replay.jsonl
+uv run python -m tools.replay BUNDLE --log replay.jsonl
 ```
 
 Benchmark every backend and precision the bundle has a model file for on the test frames
@@ -221,7 +293,7 @@ Benchmark every backend and precision the bundle has a model file for on the tes
 built first with `tools.build_engine`, a missing one gives a failed row):
 
 ```
-cd deployment/python && uv run python -m tools.benchmark BUNDLE [--backends onnx,tensorrt] [--precisions fp32,fp16,int8]
+uv run python -m tools.benchmark BUNDLE
 ```
 
 `tools/benchmark_settings.json` holds the accuracy tolerance (default: at most 1.0 point
@@ -239,10 +311,12 @@ Make a release: the library wheel, the bundle as delivered (without its engine c
 benchmark report that accepted it, the environment record and release notes, in one folder
 under `MODEL_ROOTDIR/releases`. It first runs both test suites and refuses when they fail,
 when the report was measured on other model files than the bundle holds (benchmark again
-after remaking a model file), or when no setting passes the accuracy tolerance:
+after remaking a model file), when temporal settings differ, or when no setting passes
+the accuracy tolerance. The newest report is selected by default. If a later run covered
+only a subset of settings, specify the full report explicitly.
 
 ```
-cd deployment/python && uv run python -m tools.release BUNDLE [--report PATH] [--out DIR]
+uv run python -m tools.release BUNDLE --report PATH_TO_REPORT_JSON
 ```
 
 Next to the wheel, `library/constraints.txt` lists the exact versions of every package the
@@ -257,10 +331,10 @@ The library suite from `deployment/python`, the equivalence tests (which need Py
 training code) from the repository root in the app `.venv`:
 
 ```
-cd deployment/python && uv run pytest tests --ignore=tests/equivalence -q
+(cd deployment/python && uv run pytest tests --ignore=tests/equivalence -q)
 PYTHONPATH=deployment/python .venv/bin/python -m pytest deployment/python/tests/equivalence -q
 ```
 
 The first set runs in the library's environment. The second compares the library's
 processing, scoring and exported model with the app's code, so it runs in the app's `.venv`;
-it needs the GPU and the RADIal data.
+it needs the GPU and the RADIal and CRUW datasets.

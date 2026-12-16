@@ -79,7 +79,7 @@ def report_bundle(bundle) -> dict:
     release check that the report belongs to exactly the model files it ships."""
     return {"network": bundle.network, "dataset": bundle.dataset,
             "training_run": bundle.provenance["training_run"], "epoch": bundle.provenance["checkpoint"]["epoch"],
-            "files": bundle.raw["files"]}
+            "files": bundle.raw["files"], "temporal": bundle.raw.get("temporal")}
 
 
 def _summary(s: dict | None) -> str:
@@ -87,7 +87,7 @@ def _summary(s: dict | None) -> str:
     return "—" if s is None else f"{s['median']:.1f} / {s['p95']:.1f} / {s['p99']:.1f}"
 
 
-def _temporal_line(temporal: dict, window_store: str | None) -> str:
+def temporal_line(temporal: dict, window_store: str | None) -> str:
     covers = temporal["covers"] if temporal["covers"] == "all" else ",".join(str(c) for c in temporal["covers"])
     parts = [f"window {temporal['window']}", f"stride {temporal['stride']}", f"covers {covers}"]
     if temporal.get("combine"):
@@ -105,12 +105,12 @@ def render_markdown(report: dict) -> str:
     names = list(report["reference"])
     rate = report["rate_hz"]
     deadline = f"{1000 / rate:.1f}" if rate >= 10 else f"{1000 / rate:.0f}"
-    temporal = report.get("temporal")
+    temporal = b.get("temporal", report.get("temporal"))
     lines = [f"# Benchmark: {b['network']} / {b['dataset']}", "",
              f"Training run `{b['training_run']}`, epoch {b['epoch']}. Date {report['date']}. "
              f"Deadline at {rate:g} Hz = {deadline} ms per frame.", ""]
     if temporal:
-        lines += [_temporal_line(temporal, report.get("window_store")), ""]
+        lines += [temporal_line(temporal, report.get("window_store")), ""]
     lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), "",
              "## Accuracy", "",
              "| backend | precision | " + " | ".join(f"{n} (ref {report['reference'][n]:.2f})" for n in names)
