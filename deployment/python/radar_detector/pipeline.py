@@ -6,6 +6,7 @@ one inference call on the window. The aligner turns the call's outputs into per-
 The inference callable is anything that maps the window to the network outputs (a GPU
 backend, or PyTorch for a reference), so the same path serves deployment and evaluation.
 No backend is imported here."""
+import logging
 import time
 
 import numpy as np
@@ -16,6 +17,8 @@ from radar_detector.temporal.aligner import Aligner
 from radar_detector.temporal.contract import check_output_kind
 from radar_detector.temporal.gaps import GapDetector
 from radar_detector.temporal.scheduler import Scheduler
+
+logger = logging.getLogger(__name__)
 
 
 class Pipeline:
@@ -62,6 +65,9 @@ class Pipeline:
         t0 = time.perf_counter() if started is None else started
         out = []
         if self.gaps.is_gap(seq, timestamp):
+            if self.contract.window > 1:
+                logger.warning("Gap before frame %r (seq %s, timestamp %s s): the window of %d frames starts again",
+                               frame_id, seq, timestamp, self.contract.window)
             out += self._results(self.aligner.flush(at_gap=True), 0.0, keep_candidates)
             self._restart(after_gap=True)
         index = self._count
@@ -89,8 +95,9 @@ class Pipeline:
         return out + results
 
     def flush(self, keep_candidates=False) -> list:
-        """Emits every pending frame, then resets. At the end of a recording, not partial."""
-        results = self._results(self.aligner.flush(at_gap=False), 0.0, keep_candidates)
+        """Emits every pending frame, then resets. The end of a recording alone does not make
+        them partial; a frame that was rejected or failed just before it does."""
+        results = self._results(self.aligner.flush(at_gap=self.gaps.broken), 0.0, keep_candidates)
         self.reset()
         return results
 

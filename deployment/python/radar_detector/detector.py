@@ -11,7 +11,7 @@ import time
 import numpy as np
 
 from radar_detector.bundle import load_bundle
-from radar_detector.errors import BackendError, BundleError, InputError, RadarDetectorError
+from radar_detector.errors import BackendError, BundleError, InputError
 from radar_detector.networks import module_for
 from radar_detector.pipeline import Pipeline
 from radar_detector.precision_artifacts import artifact_for
@@ -88,9 +88,11 @@ class Detector:
             from radar_detector.temporal.device_store import DeviceStore
             store = DeviceStore(shape, axis, device_id)
         self.window_store = window_store if contract.window > 1 else None
-        input_name = self._backend.input_names[0]
+        # the function must not refer to self: that reference cycle would keep the model in GPU
+        # memory after the Detector is deleted, until Python's garbage collector runs
+        network, input_name = self._backend, self._backend.input_names[0]
         self._pipeline = Pipeline(self._module, self.bundle.preprocessing, self.bundle.postprocessing,
-                                  contract, store, lambda window: self._backend.run({input_name: window}))
+                                  contract, store, lambda window: network.run({input_name: window}))
 
         # enough frames for warmup_frames inference calls, so window calls are warmed up too;
         # then a reset, so warm-up never reaches a result
@@ -120,9 +122,10 @@ class Detector:
     def detect(self, frame: np.ndarray, frame_id, timestamp: float | None = None, seq: int | None = None,
                keep_candidates: bool = False) -> list:
         """frame: the bundle's declared input representation, frames in sensor order.
-        frame_id: the caller's label, returned unchanged. seq: a counter rising by exactly 1
-        per sensor frame; with it (or with timestamps and the bundle's frame period) missing
-        frames are noticed and no window joins frames that were not consecutive.
+        frame_id: the caller's label, returned unchanged. timestamp: the frame's time in
+        seconds. seq: a counter rising by exactly 1 per sensor frame; with it (or with
+        timestamps and the bundle's frame period) missing frames are noticed and no window
+        joins frames that were not consecutive.
         keep_candidates also returns the decoded points before the score threshold and NMS,
         which accuracy scoring needs.
 
@@ -132,7 +135,7 @@ class Detector:
         try:
             self._check(frame)
             return self._pipeline.detect(frame, frame_id, timestamp, seq, keep_candidates, started=start)
-        except RadarDetectorError:
+        except BaseException:  # any error or Ctrl-C can leave the window half updated
             self._pipeline.break_stream()
             self._pipeline.last_call = StageTimes(time.perf_counter() - start, 0.0, 0.0)
             raise

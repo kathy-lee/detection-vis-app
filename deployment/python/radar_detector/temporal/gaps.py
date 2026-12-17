@@ -14,19 +14,19 @@ class GapDetector:
         self.reset()
 
     def reset(self) -> None:
-        self._first, self._broken = True, False
+        self._first, self.broken = True, False
         self._seq = self._timestamp = None
 
     def break_stream(self) -> None:
         """The next frame is a gap whatever its seq or timestamp, e.g. after a frame was
         rejected or its inference failed."""
-        self._broken = True
+        self.broken = True
 
     def is_gap(self, seq: int | None, timestamp: float | None) -> bool:
         """Whether frames are missing before this one; also records this frame as the last."""
         if self._first:
             gap = False
-        elif self._broken:
+        elif self.broken:
             gap = True
         elif seq is not None and self._seq is not None:
             gap = seq != self._seq + 1
@@ -35,6 +35,6 @@ class GapDetector:
             gap = elapsed < 0 or elapsed > GAP_PERIODS * self.frame_period_s
         else:
             gap = False
-        self._first, self._broken = False, False
+        self._first, self.broken = False, False
         self._seq, self._timestamp = seq, timestamp
         return gap

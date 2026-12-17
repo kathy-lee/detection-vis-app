@@ -4,7 +4,7 @@ import pytest
 from radar_detector.errors import BackendError, BundleError
 from radar_detector.pipeline import Pipeline
 from radar_detector.temporal.contract import contract_from
-from radar_detector.temporal.window_store import HostStore
+from radar_detector.temporal.window_store import HostStore, SingleStore
 from tests.window_model import INPUT_SHAPE, frame, identity_run, make_module
 
 W4 = dict(window=4, stride=2, covers="all", combine="mean", fill="none")
@@ -58,6 +58,33 @@ def test_gap_flushes_partial_and_restarts():
     assert [(r.frame_id, r.partial) for r in after_gap] == [(4, True), (5, True)]
     results = feed(p, range(21, 26), seqs=list(range(21, 26)))
     assert all(min(r.source_frame_ids) >= 20 for r in results)
+
+
+def test_flush_after_a_broken_stream_is_partial():
+    p = pipeline()
+    feed(p, range(6))
+    p.break_stream()
+    assert [(r.frame_id, r.partial) for r in p.flush()] == [(4, True), (5, True)]
+
+
+def test_flush_at_the_end_is_not_partial():
+    p = pipeline()
+    feed(p, range(6))
+    assert [(r.frame_id, r.partial) for r in p.flush()] == [(4, False), (5, False)]
+
+
+def test_gap_in_a_window_is_logged(caplog):
+    # timestamps in milliseconds look like a gap at every frame, so the window never fills
+    p = pipeline(block={**W4, "frame_period_s": 0.1})
+    assert [p.detect(frame(k), frame_id=k, timestamp=100.0 * k) for k in range(4)] == [[]] * 4
+    messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(messages) == 3 and "frame 1 " in messages[0] and "timestamp 100.0 s" in messages[0]
+
+
+def test_gap_between_single_frames_is_not_logged(caplog):
+    p = Pipeline(make_module(), {}, {}, contract_from(None), SingleStore(INPUT_SHAPE), identity_run)
+    assert len(feed(p, [0, 1], seqs=[0, 5])) == 2
+    assert not caplog.records
 
 
 def test_reset_drops_pending():

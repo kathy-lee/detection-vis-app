@@ -218,6 +218,24 @@ def test_notes_recommend_only_passing_rows_and_list_limits(bundle_dir):
     assert bundle.raw["files"]["model.onnx"]["sha256"][:12] in notes
 
 
+def test_notes_name_settings_too_slow_for_the_sensor(stream_bundle):
+    report = report_for(stream_bundle)
+    report["rate_hz"] = 30
+    for r in report["rows"][:3]:
+        r["library_ms"] = {"p99": r["latency_ms"]["total"]["p99"] - 1}
+    notes = release.release_notes("0.2.1", stream_bundle, report, None)
+    recommended = notes.split("## Recommended settings")[1].split("## Known limits")[0]
+    assert "33.3 ms" in recommended and "| 29.0 |" in recommended and "| 49.4 |" in recommended
+    limits = notes.split("## Known limits")[1]
+    assert "onnx fp32: too slow for 30 Hz, library p99 49.4 ms against 33.3 ms per frame" in limits
+    assert "tensorrt fp16: too slow" not in limits
+
+
+def test_notes_have_no_speed_limit_within_the_deadline(bundle_dir):
+    bundle = load_bundle(bundle_dir)
+    assert "too slow" not in release.release_notes("0.2.1", bundle, report_for(bundle), None)
+
+
 def test_notes_compare_with_previous_release(bundle_dir):
     bundle = load_bundle(bundle_dir)
     previous = {"library_version": "0.0.9", "model_sha256": "f" * 64, "recommended": {"onnx fp32": 50.0}}

@@ -237,6 +237,85 @@ def test_rejected_frame_breaks_the_window(tmp_path, window_module):
         assert all(s <= 5 for s in r.source_frame_ids) or all(s >= 7 for s in r.source_frame_ids)
 
 
+class IdentityBackend:
+    """Stands in for OnnxBackend without a GPU: returns its input, or raises `error` if set."""
+    options, input_names = {}, ["input"]
+
+    def __init__(self, *args):
+        self.error = None
+
+    def run(self, inputs):
+        from tests.window_model import identity_run
+        if self.error is not None:
+            raise self.error
+        return identity_run(inputs["input"])
+
+
+@pytest.fixture
+def identity_detector(tmp_path, window_module, monkeypatch):
+    from radar_detector.backends import onnx_backend
+    from tests.window_model import identity_bundle
+    monkeypatch.setattr(onnx_backend, "OnnxBackend", IdentityBackend)
+    return lambda: Detector(identity_bundle(tmp_path, W4), warmup_frames=0)
+
+
+def fail_inference(detector, error):
+    """Frames 0-5 succeed; the call on the window ending at frame 7 raises."""
+    results = window_feed(detector, range(7))
+    detector._backend.error = error
+    with pytest.raises(type(error)):
+        window_feed(detector, [7])
+    detector._backend.error = None
+    return results
+
+
+@pytest.mark.parametrize("error", [BackendError("run failed"), RuntimeError("unexpected")])
+def test_failed_inference_breaks_the_window(identity_detector, error):
+    detector = identity_detector()
+    fail_inference(detector, error)
+    after = window_feed(detector, range(8, 14))
+    assert [(r.frame_id, r.partial) for r in after[:2]] == [(4, True), (5, True)]
+    assert all(min(r.source_frame_ids) >= 8 for r in after[2:])
+    assert all((r.maps["m"] == r.frame_id).all() for r in after)
+
+
+@pytest.mark.parametrize("error", [BackendError("run failed"), RuntimeError("unexpected")])
+def test_flush_after_failed_inference_is_partial(identity_detector, error):
+    detector = identity_detector()
+    fail_inference(detector, error)
+    assert [(r.frame_id, r.partial) for r in detector.flush()] == [(4, True), (5, True)]
+
+
+def test_unexpected_preprocessing_error_keeps_frames_and_results_together(identity_detector, window_module,
+                                                                          monkeypatch):
+    detector = identity_detector()
+    window_feed(detector, range(5))
+
+    def failing_preprocess(frame, constants, out):
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(window_module, "preprocess", failing_preprocess)
+        with pytest.raises(MemoryError):
+            window_feed(detector, [5])
+    results = window_feed(detector, range(6, 14)) + detector.flush()
+    assert [r.frame_id for r in results if r.frame_id >= 6] == list(range(6, 14))
+    assert all((r.maps["m"] == r.frame_id).all() for r in results)
+
+
+def test_deleting_the_detector_frees_the_backend_at_once(identity_detector):
+    import gc
+    import weakref
+    detector = identity_detector()
+    backend = weakref.ref(detector._backend)
+    gc.disable()  # a reference cycle would keep the model in GPU memory until a collection
+    try:
+        del detector
+        assert backend() is None
+    finally:
+        gc.enable()
+
+
 @pytest.mark.gpu
 def test_frame_check_counts_as_preprocessing(bundle_dir, monkeypatch):
     # the check scans the whole frame for NaN; leaving it out of the time would flatter the library

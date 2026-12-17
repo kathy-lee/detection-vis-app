@@ -121,7 +121,9 @@ timestamp, even when they arrive later. Pass the sensor counter as `seq` so skip
 frames remain visible. If both consecutive samples have counters, any increment other
 than one breaks the window. Otherwise, when the frame period is known, a timestamp
 that goes backwards or advances by more than 1.5 periods signals a gap. On a gap,
-`detect()` returns any pending results from the old window and starts a fresh one.
+`detect()` returns any pending results from the old window, starts a fresh one and logs a
+warning. Timestamps must be in seconds. In milliseconds every frame looks like a gap, so
+the window never fills and no results come.
 Without counters or usable timestamps, call `flush()` or `reset()` at discontinuities.
 
 ### Temporal settings in bundle.json
