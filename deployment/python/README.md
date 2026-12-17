@@ -302,6 +302,21 @@ uv run python -m tools.benchmark BUNDLE
 below the bundle's `reference_accuracy` per metric, overridable per network and metric or
 with `--max-drop`) and the sensor rate for the deadline line (5 Hz for RADIal).
 
+The report gives two separate verdicts. `meets accuracy` is `yes` when every metric is within
+that tolerance; `report.json` stores it as `result` (PASS or FAIL), and release notes
+recommend only settings that pass. `meets deadline` covers speed on the measuring PC, from the library's
+own time per frame:
+
+| Value | Meaning |
+|---|---|
+| `yes` | The 99th percentile fits in one frame period. |
+| `with buffering` | Some frames miss the deadline, but the average fits, so the library catches up if waiting frames are buffered. |
+| `no` | The average does not fit, so the library falls further and further behind. |
+
+For a window model, the 99th percentile covers only the frames on which the network runs, as do the
+`inference`, `postprocess`, `total` and `library` columns. The average, `FPS` and `deadline misses`
+cover every input frame.
+
 Replay (`--backend onnx|tensorrt`, `--precision fp32|fp16|int8`) and the benchmark read the
 next frames from disk while the current one is processed (`--read-ahead N`, default 2;
 `0` = off), as a sensor delivers frames independently of the processing. Each frame then
@@ -361,7 +376,7 @@ original release untouched.
 ```bash
 ROOT="$HOME/dataset/trained_models"
 BUNDLE_NAME="T_RODNet_CRUW_Oct-21-2026_10:04:46_eval"
-RELEASE="$ROOT/releases/radar_detector-0.2.0_${BUNDLE_NAME}_2026-12-16_15-48-58"
+RELEASE=$(ls -d "$ROOT/releases/radar_detector-0.2.1_${BUNDLE_NAME}_"* | tail -n 1)
 
 TEST=$(mktemp -d "$ROOT/release-test.XXXXXXXX") &&
 cd "$TEST" &&
@@ -372,7 +387,7 @@ mkdir -p bundles &&
 cp -a "$RELEASE/bundle" bundles/eval
 ```
 
-Check the dependencies and confirm that Python imports version `0.2.0` from
+Check the dependencies and confirm that Python imports version `0.2.1` from
 the new environment's `.venv/lib/python3.12/site-packages/` directory.
 
 ```bash
@@ -420,5 +435,5 @@ environment variables such as `PYTHONPATH` and exclude user site-packages.
 Compare `report.md` and `report.json` under
 `bundles/eval_evaluation/benchmark/<timestamp>/` with the reports in
 `$RELEASE/acceptance/`. The release passed all five accuracy checks across
-4,394 frames. The report's `PASS` verdict covers accuracy only. Review latency
-and deadline misses separately.
+4,394 frames, shown as `yes` in the `meets accuracy` column. The `meets deadline` column
+covers speed, which depends on your PC.

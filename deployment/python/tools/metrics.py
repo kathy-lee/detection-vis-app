@@ -18,9 +18,20 @@ def fps(total_ms) -> float:
     return 1000.0 / float(np.mean(total_ms))
 
 
-def deadline_miss_rate(total_ms, rate_hz) -> float:
-    """Share of frames whose total latency exceeds the 1 / rate_hz budget."""
-    return float(np.mean(np.asarray(total_ms) > 1000.0 / rate_hz))
+def deadline_miss_rate(frame_ms, rate_hz) -> float:
+    """Share of frames whose time exceeds the 1 / rate_hz budget."""
+    return float(np.mean(np.asarray(frame_ms) > 1000.0 / rate_hz))
+
+
+def meets_deadline(p99_ms: float, mean_ms: float, rate_hz: float) -> str:
+    """Whether the library can follow a live sensor, from its own time per frame: the 99th
+    percentile over the frames on which the network runs, and the average over all frames.
+    "yes" if the 99th percentile fits in one frame period; "with buffering" if only the average
+    does, so it catches up after a slow frame; "no" if it falls ever further behind."""
+    period_ms = 1000.0 / rate_hz
+    if p99_ms <= period_ms:
+        return "yes"
+    return "with buffering" if mean_ms <= period_ms else "no"
 
 
 def peak_rss_mb() -> float:

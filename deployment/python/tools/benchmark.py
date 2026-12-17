@@ -1,7 +1,8 @@
 """Benchmark a bundle's settings (backend x precision) on the test recordings of its dataset:
 latency per stage, FPS, deadline misses at the sensor rate, peak GPU and CPU memory, and
-accuracy against the bundle's reference_accuracy with pass / fail. For a window model also the
-delay of each result in frames and its result time, and the bundle's temporal setting.
+accuracy against the bundle's reference_accuracy, with one verdict for accuracy ("result" in
+report.json) and one for speed ("meets_deadline"). For a window model also the delay of each
+result in frames, its age when it comes out, and the bundle's temporal setting.
 Writes report.json and report.md.
 
     cd deployment/python && uv run python -m tools.benchmark BUNDLE [--backends onnx,tensorrt]
@@ -106,58 +107,74 @@ def render_markdown(report: dict) -> str:
     rate = report["rate_hz"]
     deadline = f"{1000 / rate:.1f}" if rate >= 10 else f"{1000 / rate:.0f}"
     temporal = b.get("temporal", report.get("temporal"))
+    limits = f"Deadline at {rate:g} Hz = {deadline} ms per frame."
+    if report.get("max_drop"):
+        drops = ", ".join(f"{name} {drop:.1f}" for name, drop in report["max_drop"].items())
+        limits += (" Accuracy acceptance criterion = no metric is further below its reference (ref) than "
+                   f"allowed, in points: {drops}.")
     lines = [f"# Benchmark: {b['network']} / {b['dataset']}", "",
-             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Date {report['date']}. "
-             f"Deadline at {rate:g} Hz = {deadline} ms per frame.", ""]
+             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Date {report['date']}.", "", limits, ""]
     if temporal:
         lines += [temporal_line(temporal, report.get("window_store")), ""]
     lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), "",
              "## Accuracy", "",
              "| backend | precision | " + " | ".join(f"{n} (ref {report['reference'][n]:.2f})" for n in names)
-             + " | result |",
+             + " | meets accuracy |",
              "|---|---|" + "---|" * len(names) + "---|"]
     for row in report["rows"]:
         if "error" in row:
             lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join("—" for _ in names)
-                         + f" | FAIL: {row['error']} |")
+                         + f" | not measured: {row['error']} |")
             continue
         acc = row["accuracy"]
         cells = [f"{acc['metrics'][n]['value']:.2f} ({acc['metrics'][n]['delta']:+.2f}"
-                 f"{'' if acc['metrics'][n]['pass'] else ' FAIL'})" for n in names]
+                 f"{'' if acc['metrics'][n]['pass'] else ', too low'})" for n in names]
         lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join(cells)
-                     + f" | {'PASS' if acc['pass'] else 'FAIL'} |")
-    lines += ["", "## Latency (ms, median / p95 / p99) and resources", "",
-              "| backend | precision | " + " | ".join(STAGES) + " | FPS | deadline misses | peak GPU MB "
-              "| peak RSS MB | load s | result |",
-              "|---|---|" + "---|" * (len(STAGES) + 6)]
+                     + f" | {'yes' if acc['pass'] else 'no'} |")
+    lines += ["", "## Latency (ms, median / p95 / p99) and resource usage", "",
+              "Whether the PC can keep up with the sensor: how long it works on one input frame, stage by "
+              "stage, and how much memory that takes.", "",
+              "| backend | precision | " + " | ".join(STAGES) + " | library | FPS | deadline misses "
+              "| peak GPU MB | peak RSS MB | load s | meets deadline |",
+              "|---|---|" + "---|" * (len(STAGES) + 7)]
     measured = [row for row in report["rows"] if "error" not in row]
     for row in measured:
-        lat = [_summary(row["latency_ms"][s]) for s in STAGES]
+        lat = [_summary(row["latency_ms"][s]) for s in STAGES] + [_summary(row.get("library_ms"))]
         lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join(lat)
                      + f" | {row['fps']:.1f} | {row['deadline_miss_rate'] * 100:.1f} % | {row['peak_gpu_mb']:.0f} "
                      f"| {row['peak_rss_mb']:.0f} | {row['load_s']:.1f} | "
-                     f"{'PASS' if row['accuracy']['pass'] else 'FAIL'} |")
+                     f"{row.get('meets_deadline') or '—'} |")
     depth = report.get("read_ahead", 0)
-    total = (f"Frames read ahead {depth} deep: Total = wait for the frame + the library's "
-             "three stages; read is the disk time, overlapped with the processing."
-             if depth else "Total = disk read + the library's three stages.")
+    following = "1 following frame is" if depth == 1 else f"up to {depth} following frames are"
+    total = (f'While one frame is processed, {following} already read from disk, so "wait" can be shorter '
+             'than "read". "Total" = wait for the frame + the library\'s three stages.'
+             if depth else '"Total" = disk read + the library\'s three stages.')
     lines += ["", f"{measured[0]['frames'] if measured else 0} test frames, batch size 1. "
-              f"{total} FPS = 1000 / mean total.", ""]
+              f'{total} "Library" = its three stages alone (preprocess, inference, postprocess), so a gap between '
+              '"total" and "library" is the disk. "FPS" = 1000 / the average "total" over all frames.', ""]
     if temporal:
-        lines += ["Inference and postprocess count only the calls in which inference ran; the other "
-                  "stages count every input frame.", "",
-                  "## Delay and result time", "",
-                  "| backend | precision | delay frames (median / max) | result ms (median / p95 / p99) "
-                  "| library ms per frame (median / p95 / p99) |",
-                  "|---|---|---|---|---|"]
+        lines += ['"Inference", "postprocess", "total" and "library" count only the frames on which the network '
+                  'runs. "Read", "wait", "preprocess", "FPS" and "deadline misses" count every input frame.', ""]
+    lines += ['"Meets deadline" and "deadline misses" use the "library" time, because a live sensor does not read '
+              'from this disk. "yes" = the 99th percentile of "library" is within the deadline; "with buffering" = some '
+              "frames miss the deadline, but the average over all frames is within it, so the PC catches up "
+              'after a slow frame if waiting frames are buffered; "no" = the average is over the deadline, so '
+              "the PC falls further and further behind. This describes the PC of this benchmark.", "",
+              '"Peak GPU MB" and "peak RSS MB" (resident set size) = the most GPU and CPU memory the process used. '
+              '"Load s" = seconds to create the detector, including warm-up.', ""]
+    if temporal:
+        lines += ["## Age of the results", "",
+                  "How old a detection is when you receive it: the time since the sensor delivered the frame "
+                  'it describes. "Result age" = "delay frames" x frame period + the "total" time of the frame '
+                  'that completed the window. "Delay frames" = how many newer frames had arrived by then.', "",
+                  "| backend | precision | delay frames (median / max) | result age ms (median / p95 / p99) |",
+                  "|---|---|---|---|"]
         for row in measured:
             delay = row.get("delay_frames")
             delay_cell = "—" if delay is None else f"{delay['median']:g} / {delay['max']}"
             lines.append(f"| {row['backend']} | {row['precision']} | {delay_cell} | "
-                         f"{_summary(row.get('result_ms'))} | {_summary(row.get('library_ms'))} |")
-        lines += ["", "Result time: from the described frame's arrival to the result's emission, "
-                  "delay x frame period + the completing frame's total. Results returned by flush() "
-                  "at the end of a recording are scored but not timed.", ""]
+                         f"{_summary(row.get('result_ms'))} |")
+        lines += ["", "Results returned by flush() at the end of a recording are scored but not timed.", ""]
     lines += ["Backend options:"]
     for row in measured:
         options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
@@ -217,8 +234,10 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
     """One setting over the test recordings, in this (child) process. Each recording starts
     with reset() and ends with flush(), so no window joins two recordings.
 
-    Per input frame: read, wait, preprocess and total (wait + the library's time for the call).
-    Inference and postprocess count only the calls in which inference ran. Per result emitted
+    Read, wait and preprocess count every input frame. Inference, postprocess, total (wait + the
+    library's time for the call) and library count only the calls in which inference ran: a
+    window model with a stride only stores most frames, and their times would hide the others.
+    FPS, deadline misses and library_mean_ms are over every input frame. Per result emitted
     by detect(): its delay in frames and its result time, from the described frame's arrival to
     its emission (delay x frame period + the completing call's total); results from flush()
     are scored but not timed, as no later frame completed them."""
@@ -241,7 +260,7 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
         evaluation = evaluations.evaluation_for(bundle.network, bundle.dataset)
         period_ms = (bundle.temporal.frame_period_s or 1.0 / rate_hz) * 1e3
         per_frame = {s: [] for s in ("read", "wait", "preprocess", "total", "library")}
-        per_call = {"inference": [], "postprocess": []}
+        per_call = {s: [] for s in ("inference", "postprocess", "total", "library")}
         delays, result_ms, results = [], [], {}
         for name, source in evaluation.recordings(bundle_dir, limit):
             detector.reset()
@@ -261,6 +280,8 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                     if t.inference_s > 0:
                         per_call["inference"].append(t.inference_s * 1e3)
                         per_call["postprocess"].append(t.postprocess_s * 1e3)
+                        per_call["total"].append(total)
+                        per_call["library"].append(t.library_total_s * 1e3)
                     for r in emitted:
                         delays.append(r.delay_frames)
                         result_ms.append(r.delay_frames * period_ms + total)
@@ -270,14 +291,18 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                 frames.close()
             played += detector.flush(keep_candidates=True)
     scores = evaluation.score(bundle_dir, results, limit)
-    times = {**per_frame, **per_call}
+    times = {**per_frame, **per_call}  # total and library: the calls with inference
+    library_ms = metrics.latency_summary(times["library"]) if times["library"] else None
+    library_mean_ms = float(np.mean(per_frame["library"]))
     return {"backend": backend, "precision": precision, "frames": len(per_frame["total"]), "scores": scores,
             "window_store": window_store if bundle.temporal.window > 1 else None,
             "latency_ms": {s: metrics.latency_summary(times[s]) if times[s] else None for s in STAGES},
-            "library_ms": metrics.latency_summary(times["library"]),
+            "library_ms": library_ms, "library_mean_ms": library_mean_ms,
+            "meets_deadline": metrics.meets_deadline(library_ms["p99"], library_mean_ms, rate_hz) if library_ms else None,
             "delay_frames": {"median": float(np.median(delays)), "max": int(max(delays))} if delays else None,
             "result_ms": metrics.latency_summary(result_ms) if result_ms else None,
-            "fps": metrics.fps(times["total"]), "deadline_miss_rate": metrics.deadline_miss_rate(times["total"], rate_hz),
+            "fps": metrics.fps(per_frame["total"]),
+            "deadline_miss_rate": metrics.deadline_miss_rate(per_frame["library"], rate_hz),
             "peak_gpu_mb": gpu.peak_mb, "peak_rss_mb": metrics.peak_rss_mb(), "load_s": detector.load_seconds,
             "backend_options": detector.backend_options}
 
@@ -332,12 +357,13 @@ def main():
                                        args.read_ahead, args.window_store),))
         rows.append(row)
         if "error" in row:
-            print(f"  FAIL: {row['error']}", flush=True)
+            print(f"  not measured: {row['error']}", flush=True)
             continue
         row["accuracy"] = evaluate_row(row.pop("scores"), reference, max_drop)
         row["result"] = "PASS" if row["accuracy"]["pass"] else "FAIL"
-        print(f"  total median {row['latency_ms']['total']['median']:.1f} ms, {row['fps']:.1f} FPS, "
-              f"{row['result']}", flush=True)
+        print(f"  total {_summary(row['latency_ms']['total'])} ms (median / p95 / p99), {row['fps']:.1f} FPS, "
+              f"meets accuracy: {'yes' if row['accuracy']['pass'] else 'no'}, "
+              f"meets deadline: {row['meets_deadline'] or '—'}", flush=True)
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp

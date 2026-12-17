@@ -218,22 +218,29 @@ def test_notes_recommend_only_passing_rows_and_list_limits(bundle_dir):
     assert bundle.raw["files"]["model.onnx"]["sha256"][:12] in notes
 
 
-def test_notes_name_settings_too_slow_for_the_sensor(stream_bundle):
+@pytest.mark.parametrize("verdict, limit", [
+    ("no", "onnx fp32: cannot keep up with 30 Hz, 46.0 ms per frame on average against 33.3 ms"),
+    ("with buffering", "onnx fp32: some frames miss the 33.3 ms deadline (p99 49.4 ms)"),
+    ("yes", None)])
+def test_notes_name_settings_that_miss_the_deadline(stream_bundle, verdict, limit):
     report = report_for(stream_bundle)
     report["rate_hz"] = 30
-    for r in report["rows"][:3]:
-        r["library_ms"] = {"p99": r["latency_ms"]["total"]["p99"] - 1}
+    onnx, tensorrt = report["rows"][:2]
+    # the average over all frames decides, not the one over the frames with inference
+    onnx.update(library_ms={"mean": 48.0, "p99": 49.4}, library_mean_ms=46.0, meets_deadline=verdict)
+    tensorrt.update(library_ms={"mean": 27.0, "p99": 29.0}, library_mean_ms=26.0, meets_deadline="yes")
     notes = release.release_notes("0.2.1", stream_bundle, report, None)
     recommended = notes.split("## Recommended settings")[1].split("## Known limits")[0]
-    assert "33.3 ms" in recommended and "| 29.0 |" in recommended and "| 49.4 |" in recommended
+    assert "| 29.0 | yes |" in recommended and f"| 49.4 | {verdict} |" in recommended
     limits = notes.split("## Known limits")[1]
-    assert "onnx fp32: too slow for 30 Hz, library p99 49.4 ms against 33.3 ms per frame" in limits
-    assert "tensorrt fp16: too slow" not in limits
+    assert "tensorrt fp16" not in limits
+    assert (limit in limits) if limit else ("onnx fp32" not in limits)
 
 
-def test_notes_have_no_speed_limit_within_the_deadline(bundle_dir):
+def test_notes_from_a_report_without_speed_verdicts(bundle_dir):
     bundle = load_bundle(bundle_dir)
-    assert "too slow" not in release.release_notes("0.2.1", bundle, report_for(bundle), None)
+    notes = release.release_notes("0.2.1", bundle, report_for(bundle), None)
+    assert "| — | — |" in notes and "deadline (p99" not in notes and "cannot keep up" not in notes
 
 
 def test_notes_compare_with_previous_release(bundle_dir):
@@ -245,6 +252,19 @@ def test_notes_compare_with_previous_release(bundle_dir):
     assert "ffffffffffff" in changes
     assert "added: tensorrt fp16" in changes
     assert "onnx fp32: 50.0 → 46.4 ms" in changes
+
+
+@pytest.mark.parametrize("old_version, noted", [("0.2.0", True), ("0.2.1", False)])
+def test_notes_say_that_the_median_total_is_measured_differently(stream_bundle, old_version, noted):
+    previous = {"library_version": old_version, "model_sha256": "f" * 64, "recommended": {"onnx fp32": 0.9}}
+    notes = release.release_notes("0.2.1", stream_bundle, report_for(stream_bundle), previous)
+    assert ("the measurement changed, not the speed" in notes) == noted
+
+
+def test_single_frame_notes_do_not_mention_the_changed_median(bundle_dir):
+    previous = {"library_version": "0.2.0", "model_sha256": "f" * 64, "recommended": {"onnx fp32": 46.0}}
+    bundle = load_bundle(bundle_dir)
+    assert "the measurement changed" not in release.release_notes("0.2.1", bundle, report_for(bundle), previous)
 
 
 def test_previous_release_found(bundle_dir, tmp_path, no_side_effects):

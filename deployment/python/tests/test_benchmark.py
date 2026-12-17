@@ -125,7 +125,7 @@ def scripted(monkeypatch):
 
     script = {"a0": (0.0, []), "a1": (0.02, [("a0", 1)]), "b0": (0.04, [])}
     flushes = {"A": [("a1", 0)], "B": [("b0", 0)]}
-    run = SimpleNamespace(calls=[], scored=None)
+    run = SimpleNamespace(calls=[], scored=None, script=script)
 
     class ScriptedDetector:
         load_seconds, backend_options = 0.0, {}
@@ -185,7 +185,65 @@ def test_inference_latency_counts_only_inference_frames(scripted):
     assert row["latency_ms"]["inference"]["median"] == pytest.approx(30.0)
     assert row["latency_ms"]["postprocess"]["median"] == pytest.approx(4.0)
     assert row["latency_ms"]["preprocess"]["median"] == pytest.approx(1.0)
-    assert row["library_ms"]["max"] == pytest.approx(45.0)
+
+
+def test_total_and_library_count_only_inference_frames(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    # the library takes 1 ms for a0, which is only stored, then 25 and 45 ms; each frame waits 2 ms
+    assert row["library_ms"]["median"] == pytest.approx(35.0)
+    assert row["latency_ms"]["total"]["median"] == pytest.approx(37.0)
+    # throughput and the average load are over all three frames
+    assert row["library_mean_ms"] == pytest.approx((1 + 25 + 45) / 3)
+    assert row["fps"] == pytest.approx(1000 / ((3 + 27 + 47) / 3))
+
+
+def test_deadline_misses_leave_out_the_disk(scripted):
+    # a 26 ms deadline: a1 takes the library 25 ms, 27 ms with its wait for the disk
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 1000 / 26, None)
+    assert row["deadline_miss_rate"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("rate_hz, verdict", [(10.0, "yes"), (30.0, "with buffering"), (50.0, "no")])
+def test_row_says_whether_the_deadline_is_met(scripted, rate_hz, verdict):
+    # the library takes 1, 25 and 45 ms: 23.7 ms on average
+    assert benchmark.run_setting("/bundle", "onnx", "fp32", 0, rate_hz, None)["meets_deadline"] == verdict
+
+
+def test_run_without_inference_has_no_verdict(scripted):
+    scripted.script.update(a1=(0.0, []), b0=(0.0, []))   # fewer frames than one window
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    assert row["latency_ms"]["total"] is None and row["library_ms"] is None and row["meets_deadline"] is None
+    md = render_markdown(report_with([measured_row(library_ms=None, meets_deadline=None)]))
+    assert any(line.startswith("| onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
+
+
+def test_accuracy_and_speed_verdicts_are_in_their_own_tables():
+    md = render_markdown(report_with([measured_row(meets_deadline="no")]))
+    accuracy, latency = md.split("## Latency")
+    header = next(line for line in latency.splitlines() if line.startswith("| backend"))
+    row = next(line for line in latency.splitlines() if line.startswith("| onnx | fp32"))
+    assert header.endswith("| meets deadline |") and "result" not in header
+    assert row.endswith("| no |")
+    assert "| meets accuracy |" in accuracy and "| yes |" in accuracy
+    assert "PASS" not in md and "FAIL" not in md   # neither verdict alone is a final one
+    # what the table answers stands above it, the columns are explained below
+    assert "Whether the PC can keep up with the sensor" in latency.split("| backend")[0]
+    # column names are quoted, so they do not read as part of the sentence
+    assert '"Meets deadline" and "deadline misses" use the "library" time' in latency
+    assert '"with buffering" = some frames miss the deadline' in latency
+    assert '"Load s" = seconds to create the detector, including warm-up.' in latency
+
+
+def test_report_opens_with_the_accuracy_criterion():
+    md = render_markdown(report_with([measured_row()], max_drop=drops(freespace_mIoU=2.0)))
+    limits = next(line for line in md.split("## Accuracy")[0].splitlines() if line.startswith("Deadline at 5 Hz"))
+    assert "Accuracy acceptance criterion = no metric" in limits
+    assert limits.endswith("AP 1.0, AR 1.0, freespace_mIoU 2.0.")
+
+
+def test_report_without_speed_verdict_still_renders():
+    md = render_markdown(report_with([measured_row()]))
+    assert any(line.startswith("| onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
 
 
 def test_result_time_adds_the_delay(scripted):
@@ -226,7 +284,7 @@ def test_single_frame_report_is_unchanged():
     md = render_markdown(report_with([measured_row()], temporal=None))
     headings = [line for line in md.splitlines() if line.startswith("#")]
     assert headings == ["# Benchmark: T_FFTRadNet / RADIal", "## Accuracy",
-                        "## Latency (ms, median / p95 / p99) and resources"]
+                        "## Latency (ms, median / p95 / p99) and resource usage"]
     assert "Deadline at 5 Hz = 200 ms per frame." in md
     assert "emporal" not in md and "delay" not in md.lower()
 
@@ -240,9 +298,10 @@ def test_window_report_shows_setting_and_delay():
     temporal = next(line for line in md.splitlines() if line.startswith("Temporal:"))
     assert "window 16" in temporal and "stride 8" in temporal and "covers all" in temporal
     assert "combine mean" in temporal and "window store host" in temporal
-    assert "## Delay and result time" in md
-    delay = next(line for line in md.splitlines() if line.startswith("| onnx | fp32 | 11.5 / 15"))
-    assert "40.0 / 50.0 / 55.0" in delay
+    latency, age = md.split("## Age of the results")
+    assert "| onnx | fp32 | 11.5 / 15 | 40.0 / 50.0 / 55.0 |" in age and "library" not in age
+    assert "| total | library | FPS |" in latency and "| 40.0 / 50.0 / 55.0 | 100.0 |" in latency
+    assert '"total" and "library" count only the frames on which the network runs' in latency
 
 
 def test_report_md_lists_failed_row_and_tensorrt_options():
@@ -328,8 +387,9 @@ def test_report_has_wait_stage():
     ahead = render_markdown({**base, "read_ahead": 2})
     header = next(line for line in ahead.splitlines() if line.startswith("| backend | precision | read"))
     assert "| wait |" in header
-    assert "Total = wait for the frame" in ahead and "read ahead 2" in ahead
-    assert "Total = disk read" in render_markdown({**base, "read_ahead": 0})
+    assert '"Total" = wait for the frame' in ahead
+    assert "While one frame is processed, up to 2 following frames are already read from disk" in ahead
+    assert '"Total" = disk read' in render_markdown({**base, "read_ahead": 0})
 
 
 def test_report_md_marks_failed_rows():
@@ -346,5 +406,5 @@ def test_report_md_marks_failed_rows():
     md = render_markdown(report)
     fp16_line = next(line for line in md.splitlines() if "| fp16" in line)
     fp32_line = next(line for line in md.splitlines() if "| fp32" in line)
-    assert "FAIL" in fp16_line and "PASS" in fp32_line and "-10.50" in md
+    assert "(-10.50, too low)" in fp16_line and fp16_line.endswith("| no |") and fp32_line.endswith("| yes |")
     assert "cudnn_conv_algo_search=DEFAULT" in md and "cudnn_conv_algo_search=HEURISTIC" in md

@@ -87,17 +87,20 @@ def _limit_line(row) -> str:
     return f"- {_key(row)}: {deltas} (tolerance {tolerance})"
 
 
-def _library_p99(row) -> float:
-    """The library's own time per frame in ms; reports made before it was recorded have only the
-    total, which adds the wait for the frame to be read."""
-    return row.get("library_ms", row["latency_ms"]["total"])["p99"]
-
-
 def _speed_limits(report: dict) -> list[str]:
-    """The recommended settings that cannot follow the sensor live."""
+    """The recommended settings that do not simply meet the deadline."""
     rate = report["rate_hz"]
-    return [f"- {_key(row)}: too slow for {rate:g} Hz, library p99 {_library_p99(row):.1f} ms against "
-            f"{1000 / rate:.1f} ms per frame" for row in recommended(report) if _library_p99(row) > 1000 / rate]
+    deadline = f"{1000 / rate:.1f} ms"
+    lines = []
+    for row in recommended(report):
+        verdict = row.get("meets_deadline")  # absent in older reports
+        if verdict == "no":
+            lines.append(f"- {_key(row)}: cannot keep up with {rate:g} Hz, {row['library_mean_ms']:.1f} ms "
+                         f"per frame on average against {deadline}")
+        elif verdict == "with buffering":
+            lines.append(f"- {_key(row)}: some frames miss the {deadline} deadline (p99 "
+                         f"{row['library_ms']['p99']:.1f} ms); live use needs a buffer for waiting frames")
+    return lines
 
 
 def _coverage_notes(contract) -> list[str]:
@@ -166,19 +169,20 @@ def release_notes(library_version: str, bundle, report: dict, previous: dict | N
              "Without `-c`, any versions the library allows are installed. A different cuDNN, for example, "
              "changes ONNX Runtime FP16 latency and GPU memory, so benchmark again before relying on the numbers.", "",
              "## Recommended settings", "",
-             "Only settings within the accuracy tolerance; fastest first. For live use the library's 99th "
-             f"percentile (p99) must also stay below {1000 / report['rate_hz']:.1f} ms, one frame at "
-             f"{report['rate_hz']:g} Hz.", "",
-             "| backend | precision | median total ms | library p99 ms | FPS | accuracy delta |",
-             "|---|---|---|---|---|---|"]
+             "Only settings within the accuracy tolerance; fastest first. The deadline is "
+             f"{1000 / report['rate_hz']:.1f} ms, one frame at {report['rate_hz']:g} Hz, measured on the "
+             "benchmark's PC.", "",
+             "| backend | precision | median total ms | FPS | library p99 ms | meets deadline | accuracy delta |",
+             "|---|---|---|---|---|---|---|"]
     for row in recommended(report):
         deltas = ", ".join(f"{n} {m['delta']:+.2f}" for n, m in row["accuracy"]["metrics"].items())
+        p99 = f"{row['library_ms']['p99']:.1f}" if "library_ms" in row else "—"
         lines.append(f"| {row['backend']} | {row['precision']} | {row['latency_ms']['total']['median']:.1f} "
-                     f"| {_library_p99(row):.1f} | {row['fps']:.1f} | {deltas} |")
+                     f"| {row['fps']:.1f} | {p99} | {row.get('meets_deadline', '—')} | {deltas} |")
     failing = [row for row in report["rows"] if row.get("result") != "PASS"]
     lines += ["", "## Known limits", ""]
     lines += ([_limit_line(row) for row in failing] + _speed_limits(report)
-              or ["- none: every measured setting is accurate and fast enough"])
+              or ["- none found in the benchmark"])
     lines += ["", "## Changes since the previous release", ""]
     if previous is None:
         lines.append("- first release")
@@ -195,6 +199,9 @@ def release_notes(library_version: str, bundle, report: dict, previous: dict | N
         lines += [f"- added: {key}" for key in new if key not in old]
         lines += [f"- removed: {key}" for key in old if key not in new]
         lines += [f"- {key}: {old[key]:.1f} → {new[key]:.1f} ms median total" for key in new if key in old]
+        if "temporal" in bundle.raw and old_version == "0.2.0" and library_version != old_version:
+            lines.append("- median total now counts only the frames on which the network runs; 0.2.0 counted "
+                         "every input frame. A higher value here means the measurement changed, not the speed.")
     return "\n".join(lines) + "\n"
 
 

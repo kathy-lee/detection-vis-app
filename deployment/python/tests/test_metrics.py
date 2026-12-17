@@ -15,6 +15,14 @@ def test_deadline_miss_rate():
     assert metrics.deadline_miss_rate(np.array([90.0, 110.0, 120.0]), 10) == pytest.approx(2 / 3)
 
 
+@pytest.mark.parametrize("p99_ms, mean_ms, verdict", [
+    (30.0, 29.0, "yes"),
+    (60.0, 7.6, "with buffering"),   # one slow frame in eight, then it catches up
+    (41.0, 40.0, "no")])             # falls further behind with every frame
+def test_meets_deadline(p99_ms, mean_ms, verdict):
+    assert metrics.meets_deadline(p99_ms, mean_ms, rate_hz=30) == verdict
+
+
 def test_fps():
     assert metrics.fps(np.array([20.0, 30.0])) == pytest.approx(40.0)
 
