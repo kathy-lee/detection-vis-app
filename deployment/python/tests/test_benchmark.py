@@ -228,10 +228,20 @@ def test_accuracy_and_speed_verdicts_are_in_their_own_tables():
     assert "PASS" not in md and "FAIL" not in md   # neither verdict alone is a final one
     # what the table answers stands above it, the columns are explained below
     assert "Whether the PC can keep up with the sensor" in latency.split("| backend")[0]
-    # column names are quoted, so they do not read as part of the sentence
-    assert '"Meets deadline" and "deadline misses" use the "library" time' in latency
-    assert '"with buffering" = some frames miss the deadline' in latency
-    assert '"Load s" = seconds to create the detector, including warm-up.' in latency
+
+
+def test_latency_columns_are_explained_in_a_list_in_table_order():
+    latency = render_markdown(report_with([measured_row()])).split("## Latency")[1].split("Backend options:")[0]
+    header = next(line for line in latency.splitlines() if line.startswith("| backend"))
+    columns = [cell.strip() for cell in header.strip("|").split("|")][2:]   # backend and precision need no text
+    items = [line for line in latency.splitlines() if line.startswith("- **")]
+    explained = [name for item in items for name in item.split("**")[1].split(", ")]
+    assert explained == columns
+    assert '- **deadline misses**: share of frames whose "library" time is over the deadline.' in latency
+    assert "- **load s**: seconds to create the detector, including warm-up." in latency
+    verdicts = [line.split("**")[1] for line in latency.splitlines() if line.startswith("  - **")]
+    assert verdicts == ["yes", "with buffering", "no"]
+    assert "on which the network runs" not in latency   # it runs on every frame of a single-frame model
 
 
 def test_report_opens_with_the_accuracy_criterion():
@@ -239,6 +249,14 @@ def test_report_opens_with_the_accuracy_criterion():
     limits = next(line for line in md.split("## Accuracy")[0].splitlines() if line.startswith("Deadline at 5 Hz"))
     assert "Accuracy acceptance criterion = no metric" in limits
     assert limits.endswith("AP 1.0, AR 1.0, freespace_mIoU 2.0.")
+
+
+@pytest.mark.parametrize("date, text", [("2026-12-16_10-29-11", "Benchmark run on 2026-12-16 at 10:29:11."),
+                                        ("2026-12-03", "Benchmark run on 2026-12-03.")])
+def test_report_says_the_date_is_the_benchmarks(date, text):
+    md = render_markdown({**report_with([measured_row()]), "date": date})
+    line = next(line for line in md.splitlines() if line.startswith("Training run"))
+    assert line == f"Training run `run`, epoch 131. {text}"
 
 
 def test_report_without_speed_verdict_still_renders():
@@ -302,6 +320,28 @@ def test_window_report_shows_setting_and_delay():
     assert "| onnx | fp32 | 11.5 / 15 | 40.0 / 50.0 / 55.0 |" in age and "library" not in age
     assert "| total | library | FPS |" in latency and "| 40.0 / 50.0 / 55.0 | 100.0 |" in latency
     assert '"total" and "library" count only the frames on which the network runs' in latency
+
+
+@pytest.mark.parametrize("frame_period_s, rate_hz, period", [(1 / 30, 30.0, "33.3"), (0.1, 30.0, "100.0"),
+                                                             (None, 20.0, "50.0")])
+def test_result_age_equation_is_below_its_table(frame_period_s, rate_hz, period):
+    block = {"window": 16, "stride": 8, "covers": "all", "combine": "mean", "fill": "none",
+             "frame_period_s": frame_period_s}
+    md = render_markdown(report_with([measured_row()], temporal=block, rate_hz=rate_hz))
+    equation = f'result age = delay frames × {period} ms + "total" of the frame that completed the window'
+    assert md.count(equation) == 1
+    assert md.index(equation) > md.index("| backend | precision | delay frames")
+    assert '"Result age" =' not in md
+
+
+@pytest.mark.parametrize("verdicts, warned", [(["yes", "no"], True), (["yes", "with buffering"], False),
+                                              ([None], False)])
+def test_result_age_warns_when_a_setting_is_too_slow(verdicts, warned):
+    block = {"window": 16, "stride": 1, "covers": [15], "combine": None, "fill": "none", "frame_period_s": 1 / 30}
+    rows = [measured_row(meets_deadline=verdict) for verdict in verdicts]
+    age = render_markdown(report_with(rows, temporal=block, rate_hz=30.0)).split("## Age of the results")[1]
+    assert ('If "meets deadline" is "no", the PC is too slow for a live sensor: the results come later and later, '
+            "and their real age is higher than shown here." in age) == warned
 
 
 def test_report_md_lists_failed_row_and_tensorrt_options():
@@ -387,9 +427,12 @@ def test_report_has_wait_stage():
     ahead = render_markdown({**base, "read_ahead": 2})
     header = next(line for line in ahead.splitlines() if line.startswith("| backend | precision | read"))
     assert "| wait |" in header
-    assert '"Total" = wait for the frame' in ahead
-    assert "While one frame is processed, up to 2 following frames are already read from disk" in ahead
-    assert '"Total" = disk read' in render_markdown({**base, "read_ahead": 0})
+    assert '- **total**: "wait" + the library\'s three stages.' in ahead
+    assert "While one frame is processed, up to 2 following frames are already read from disk." in ahead
+    assert 'Shorter than "read" if the frame was already read in advance.' in ahead
+    direct = render_markdown({**base, "read_ahead": 0})
+    assert "already read" not in direct
+    assert "- **wait**: waiting for the frame. Here this is the disk read, because no frame is read in advance." in direct
 
 
 def test_report_md_marks_failed_rows():

@@ -112,8 +112,10 @@ def render_markdown(report: dict) -> str:
         drops = ", ".join(f"{name} {drop:.1f}" for name, drop in report["max_drop"].items())
         limits += (" Accuracy acceptance criterion = no metric is further below its reference (ref) than "
                    f"allowed, in points: {drops}.")
+    day, _, time_of_day = report["date"].partition("_")
+    benchmarked = f"{day} at {time_of_day.replace('-', ':')}" if time_of_day else day
     lines = [f"# Benchmark: {b['network']} / {b['dataset']}", "",
-             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Date {report['date']}.", "", limits, ""]
+             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Benchmark run on {benchmarked}.", "", limits, ""]
     if temporal:
         lines += [temporal_line(temporal, report.get("window_store")), ""]
     lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), "",
@@ -146,27 +148,34 @@ def render_markdown(report: dict) -> str:
                      f"{row.get('meets_deadline') or '—'} |")
     depth = report.get("read_ahead", 0)
     following = "1 following frame is" if depth == 1 else f"up to {depth} following frames are"
-    total = (f'While one frame is processed, {following} already read from disk, so "wait" can be shorter '
-             'than "read". "Total" = wait for the frame + the library\'s three stages.'
-             if depth else '"Total" = disk read + the library\'s three stages.')
-    lines += ["", f"{measured[0]['frames'] if measured else 0} test frames, batch size 1. "
-              f'{total} "Library" = its three stages alone (preprocess, inference, postprocess), so a gap between '
-              '"total" and "library" is the disk. "FPS" = 1000 / the average "total" over all frames.', ""]
+    setup = f"{measured[0]['frames'] if measured else 0} test frames, batch size 1."
+    if depth:
+        setup += f" While one frame is processed, {following} already read from disk."
+        wait = 'Shorter than "read" if the frame was already read in advance.'
+    else:
+        wait = "Here this is the disk read, because no frame is read in advance."
+    lines += ["", setup, "",
+              "- **read**: reading the frame from disk.",
+              f"- **wait**: waiting for the frame. {wait}",
+              "- **preprocess, inference, postprocess**: the library's three stages.",
+              '- **total**: "wait" + the library\'s three stages.',
+              "- **library**: the library's three stages alone, without the disk.",
+              '- **FPS**: 1000 / the average "total" over all frames.',
+              '- **deadline misses**: share of frames whose "library" time is over the deadline. The disk is left out '
+              "because a live sensor does not read from it.",
+              "- **peak GPU MB, peak RSS MB**: the most GPU and CPU memory the process used (RSS = resident set size).",
+              "- **load s**: seconds to create the detector, including warm-up.",
+              '- **meets deadline**: whether this PC keeps up with the sensor, judged by the "library" time:',
+              "  - **yes**: the 99th percentile is within the deadline.",
+              "  - **with buffering**: some frames miss the deadline, but the average over all frames is within it. "
+              "The PC catches up after a slow frame if waiting frames are buffered.",
+              "  - **no**: the average is over the deadline, so the PC falls further and further behind.", ""]
     if temporal:
-        lines += ['"Inference", "postprocess", "total" and "library" count only the frames on which the network '
-                  'runs. "Read", "wait", "preprocess", "FPS" and "deadline misses" count every input frame.', ""]
-    lines += ['"Meets deadline" and "deadline misses" use the "library" time, because a live sensor does not read '
-              'from this disk. "yes" = the 99th percentile of "library" is within the deadline; "with buffering" = some '
-              "frames miss the deadline, but the average over all frames is within it, so the PC catches up "
-              'after a slow frame if waiting frames are buffered; "no" = the average is over the deadline, so '
-              "the PC falls further and further behind. This describes the PC of this benchmark.", "",
-              '"Peak GPU MB" and "peak RSS MB" (resident set size) = the most GPU and CPU memory the process used. '
-              '"Load s" = seconds to create the detector, including warm-up.', ""]
-    if temporal:
-        lines += ["## Age of the results", "",
+        lines += ['"inference", "postprocess", "total" and "library" count only the frames on which the network runs. '
+                  'The other times, "FPS" and "deadline misses" count every input frame.', "",
+                  "## Age of the results", "",
                   "How old a detection is when you receive it: the time since the sensor delivered the frame "
-                  'it describes. "Result age" = "delay frames" x frame period + the "total" time of the frame '
-                  'that completed the window. "Delay frames" = how many newer frames had arrived by then.', "",
+                  'it describes. "Delay frames" = how many newer frames had arrived by then.', "",
                   "| backend | precision | delay frames (median / max) | result age ms (median / p95 / p99) |",
                   "|---|---|---|---|"]
         for row in measured:
@@ -174,7 +183,12 @@ def render_markdown(report: dict) -> str:
             delay_cell = "—" if delay is None else f"{delay['median']:g} / {delay['max']}"
             lines.append(f"| {row['backend']} | {row['precision']} | {delay_cell} | "
                          f"{_summary(row.get('result_ms'))} |")
-        lines += ["", "Results returned by flush() at the end of a recording are scored but not timed.", ""]
+        period_ms = (temporal.get("frame_period_s") or 1.0 / rate) * 1e3
+        lines += ["", f'result age = delay frames × {period_ms:.1f} ms + "total" of the frame that completed the '
+                  "window", ""]
+        if any(row.get("meets_deadline") == "no" for row in measured):
+            lines += ['If "meets deadline" is "no", the PC is too slow for a live sensor: the results come later and '
+                      "later, and their real age is higher than shown here.", ""]
     lines += ["Backend options:"]
     for row in measured:
         options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
