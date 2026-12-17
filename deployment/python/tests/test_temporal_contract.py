@@ -33,6 +33,16 @@ def test_covers_list_is_sorted():
     assert contract_from(block).covers == (3, 15)
 
 
+@pytest.mark.parametrize("block, frames, ends", [
+    (EVAL, 40, [15, 23, 31, 39]),                                                    # waits for a full window
+    ({"window": 4, "stride": 2, "covers": [3], "fill": "repeat_first"}, 7, [0, 2, 4, 6]),   # padded from the start
+    ({"window": 1, "stride": 1, "covers": [0], "fill": "none"}, 3, [0, 1, 2])])      # single frame: every frame
+def test_calls_end_on_these_frames(block, frames, ends):
+    contract = contract_from(block)
+    assert [i for i in range(frames) if contract.call_ends_on(i)] == ends
+    assert contract.first_end == ends[0]
+
+
 @pytest.mark.parametrize("change, message", [
     ({"stride": 17}, "stride"), ({"covers": [16]}, "covers"),
     ({"combine": None}, "combine"),                              # overlap without combine (key removed)

@@ -36,7 +36,6 @@ class Aligner:
     def __init__(self, contract):
         self.contract = contract
         self.window, self.stride, self.covers = contract.window, contract.stride, contract.covers
-        self.first_end = 0 if contract.fill == "repeat_first" else contract.window - 1
         self.reset()
 
     def reset(self, after_gap: bool = False) -> None:
@@ -89,9 +88,10 @@ class Aligner:
 
     def _missed_earlier_call(self, frame):
         # a call before the first one, in the same rhythm, would have covered this frame
+        first_end = self.contract.first_end
         for p in self.covers:
             end = frame + self.window - 1 - p
-            if end < self.first_end and (self.first_end - end) % self.stride == 0:
+            if end < first_end and (first_end - end) % self.stride == 0:
                 return True
         return False
 

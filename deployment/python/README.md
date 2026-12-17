@@ -96,7 +96,7 @@ flowchart TB
     X --> P
     G -- no --> P[module.preprocess<br/>into the store's slot]
     P --> S[(window store<br/>host: CPU RAM<br/>device: GPU memory)]
-    S --> SC{Scheduler<br/>does a window<br/>end on this frame?}
+    S --> SC{temporal settings<br/>does a window<br/>end on this frame?}
     SC -- "no (still filling,<br/>or between strides)" --> E["return [ ]"]
     SC -- yes --> R["backend.run(store.input())<br/>whole window, one call"]
     R --> A[Aligner<br/>spread the output onto its frames,<br/>combine overlaps: mean, max, nms, latest]

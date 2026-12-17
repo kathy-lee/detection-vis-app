@@ -69,7 +69,7 @@ def export_onnx(net, path: Path, opset: int = 17) -> None:
 
 
 def pytorch_pipeline(net, bundle):
-    """The bundle's window handling (store, scheduler, combine, post-processing) around the
+    """The bundle's window handling (store, call rhythm, combine, post-processing) around the
     PyTorch network instead of a backend; net is on the GPU."""
     import numpy as np
     import torch

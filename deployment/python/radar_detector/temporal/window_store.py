@@ -3,7 +3,7 @@
 A slot is one frame: the model input without its window axis. Preprocessing writes into
 `slot` (or returns its own array) and the frame is pushed; input() gives the window oldest
 first. Until the window is full, the missing oldest positions repeat the first frame, as
-fill "repeat_first" asks; with fill "none" the scheduler never asks for such a window.
+fill "repeat_first" asks; with fill "none" no call runs on such a window.
 
 SingleStore serves single-frame models; HostStore keeps the window in host memory. A GPU
 store with the same interface is in device_store."""

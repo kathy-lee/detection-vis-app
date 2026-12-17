@@ -3,7 +3,6 @@ import pytest
 
 from radar_detector.temporal.aligner import Aligner
 from radar_detector.temporal.contract import contract_from
-from radar_detector.temporal.scheduler import Scheduler
 
 EVAL = contract_from({"window": 16, "stride": 8, "covers": "all", "combine": "mean", "fill": "none"})
 STREAM = contract_from({"window": 16, "stride": 1, "covers": [15], "fill": "none"})
@@ -19,11 +18,10 @@ def call_values(contract, end, as_list=False):
 
 def drive(contract, n, aligner=None, as_list=False):
     """Pushes n frames; returns {call end: indices emitted by that call} and the aligner."""
-    scheduler, aligner = Scheduler(contract), aligner or Aligner(contract)
+    aligner = aligner or Aligner(contract)
     emitted, results = {}, []
-    for _ in range(n):
-        end = scheduler.push()
-        if end is not None:
+    for end in range(n):
+        if contract.call_ends_on(end):
             out = aligner.add_call(end, call_values(contract, end, as_list))
             emitted[end] = [r.index for r in out]
             results += out

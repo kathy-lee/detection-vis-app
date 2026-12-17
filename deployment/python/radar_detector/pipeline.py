@@ -1,7 +1,7 @@
 """Runs frames through a network module, the temporal layer and an inference callable.
 
-Per frame: gap check, preprocessing into the window store, and, when the scheduler says so,
-one inference call on the window. The aligner turns the call's outputs into per-frame results.
+Per frame: gap check, preprocessing into the window store, and, when the temporal contract says
+so, one inference call on the window. The aligner turns the call's outputs into per-frame results.
 
 The inference callable is anything that maps the window to the network outputs (a GPU
 backend, or PyTorch for a reference), so the same path serves deployment and evaluation.
@@ -16,7 +16,6 @@ from radar_detector.results import DetectionResult, StageTimes
 from radar_detector.temporal.aligner import Aligner
 from radar_detector.temporal.contract import check_output_kind
 from radar_detector.temporal.gaps import GapDetector
-from radar_detector.temporal.scheduler import Scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,7 @@ class Pipeline:
         self.module, self.preprocessing, self.postprocessing = module, preprocessing, postprocessing
         self.contract, self.store, self.run = contract, store, run
         self.gaps = GapDetector(contract.frame_period_s)
-        self.scheduler, self.aligner = Scheduler(contract), Aligner(contract)
+        self.aligner = Aligner(contract)
         # frames are needed until every result naming them as a source is emitted: a pending
         # frame is at most window + stride behind, its sources at most window before it
         self._keep = 2 * contract.window + contract.stride
@@ -44,7 +43,6 @@ class Pipeline:
         self._restart(after_gap=False)
 
     def _restart(self, after_gap):
-        self.scheduler.reset()
         self.aligner.reset(after_gap=after_gap)
         self.store.reset()
         self._frames, self._count = {}, 0
@@ -77,8 +75,7 @@ class Pipeline:
         slot = self.module.preprocess(frame, self.preprocessing, self.store.slot)
         self.store.push(slot)
         t1 = time.perf_counter()
-        end = self.scheduler.push()
-        if end is None:
+        if not self.contract.call_ends_on(index):
             self.last_call = StageTimes(t1 - t0, 0.0, 0.0)
             return out
         outputs = self.run(self.store.input())
@@ -88,7 +85,7 @@ class Pipeline:
                 raise BackendError(f"non-finite values in network output {name!r} (window ending at frame {frame_id})")
         t2 = time.perf_counter()
         self._last_inference_s = t2 - t1
-        emitted = self.aligner.add_call(end, self._call_values(outputs))
+        emitted = self.aligner.add_call(index, self._call_values(outputs))
         results = self._results(emitted, t1 - t0, keep_candidates)
         t3 = time.perf_counter()
         self.last_call = StageTimes(t1 - t0, t2 - t1, t3 - t2)

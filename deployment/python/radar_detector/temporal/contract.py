@@ -27,6 +27,16 @@ class TemporalContract:
         multiple of stride apart land on the same frame in different calls."""
         return any((b - a) % self.stride == 0 for i, a in enumerate(self.covers) for b in self.covers[i + 1:])
 
+    @property
+    def first_end(self) -> int:
+        """The frame the first inference call ends on, counted from 0 at the start of a stream:
+        once the window is full, or with fill "repeat_first" the first frame."""
+        return 0 if self.fill == "repeat_first" else self.window - 1
+
+    def call_ends_on(self, index: int) -> bool:
+        """Whether an inference call ends on this frame: the first one, then every stride frames."""
+        return index >= self.first_end and (index - self.first_end) % self.stride == 0
+
 
 def contract_from(data: dict | None) -> TemporalContract:
     if data is None:

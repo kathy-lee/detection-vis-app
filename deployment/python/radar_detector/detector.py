@@ -96,8 +96,7 @@ class Detector:
 
         # enough frames for warmup_frames inference calls, so window calls are warmed up too;
         # then a reset, so warm-up never reaches a result
-        scheduler = self._pipeline.scheduler
-        n = scheduler.first_end + 1 + (warmup_frames - 1) * contract.stride if warmup_frames > 0 else 0
+        n = contract.first_end + 1 + (warmup_frames - 1) * contract.stride if warmup_frames > 0 else 0
         zeros = np.zeros(self._input_shape, self._input_dtype)
         for i in range(n):
             self.detect(zeros, frame_id=f"warmup-{i}")
