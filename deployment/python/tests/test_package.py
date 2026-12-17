@@ -1,4 +1,5 @@
 import ast
+import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -27,12 +28,13 @@ def test_library_never_imports_training_code():
     assert not ({"torch", "detection_vis_backend", "data"} & imported_roots(LIB_DIR))
 
 
-def test_no_hard_coded_dataset_path():
-    forbidden = "/home/kangle/" + "dataset"
+def test_no_hard_coded_home_path():
+    # dataset and model folders come from .env; a path in someone's home folder works on one PC only
+    home_path = re.compile(r"/(home|Users)/\w")
     for path in DEPLOY_DIR.rglob("*.py"):
         if ".venv" in path.parts:
             continue
-        assert forbidden not in path.read_text(), path
+        assert not home_path.search(path.read_text()), path
 
 
 def test_repo_env_reads_dotenv_and_environment_wins(tmp_path, monkeypatch):
