@@ -15,6 +15,8 @@ FRAME_SHAPE, FRAME_DTYPE = (512, 256, 16), "complex64"
 # with the layout in the graph, the network takes the stored frame as float32 (real, imaginary) pairs
 FRAME_VIEW_SHAPE = (1, *FRAME_SHAPE, 2)
 IN_GRAPH_STEPS = ("layout", "normalize")
+OUTPUT_KIND = "detections"   # post-processed per frame; a single-frame model, nothing to combine
+WINDOW_AXIS = None
 POSTPROCESSING_KEYS = ("candidate_threshold", "score_threshold", "nms_iou", "freespace_threshold", "grid")
 GRID_KEYS = ("range_resolution_m", "azimuth_resolution_deg", "stride", "reg_mean", "reg_std")
 
@@ -93,6 +95,11 @@ def preprocess(frame: np.ndarray, constants: dict, out: np.ndarray | None) -> np
         np.subtract(dst, mean, out=dst)
         np.divide(dst, std, out=dst)
     return out
+
+
+def frame_outputs(outputs: dict, position: int) -> dict:
+    """A single-frame model: the outputs belong to the one frame."""
+    return outputs
 
 
 def postprocess(outputs: dict, constants: dict) -> tuple:

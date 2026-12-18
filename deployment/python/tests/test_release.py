@@ -6,9 +6,17 @@ import pytest
 
 from radar_detector.bundle import load_bundle
 from tests.helpers import DATA, tiny_bundle
-from tools import release
+from tools import benchmark, release
+
+
+def installed_version():
+    """The release is named after the installed library's version."""
+    import importlib.metadata
+    return importlib.metadata.version(release.DISTRIBUTION)
 
 REFERENCE = {"AP": 96.84, "AR": 94.65, "freespace_mIoU": 80.01}
+STREAM = {"window": 16, "stride": 1, "covers": [15], "fill": "none", "frame_period_s": 1 / 30}
+EVAL = dict(STREAM, stride=8, covers="all", combine="mean")
 
 
 def metric_rows(deltas):
@@ -44,6 +52,18 @@ def bundle_dir(tmp_path):
     (folder / "engine_cache").mkdir()
     (folder / "engine_cache" / "fp16.engine").write_bytes(b"engine")
     return folder
+
+
+@pytest.fixture
+def stream_bundle(bundle_dir):
+    folder = bundle_dir.rename(bundle_dir.with_name("run_stream"))
+    path = folder / "bundle.json"
+    data = json.loads(path.read_text())
+    data["temporal"] = STREAM
+    data["provenance"]["published_accuracy"] = {
+        "metrics": {"AP": 83.27, "AR": 86.98}, "source": "T-RODNet paper, Table I", "reproduced": True}
+    path.write_text(json.dumps(data))
+    return load_bundle(folder)
 
 
 def write_report(tmp_path, report):
@@ -84,6 +104,40 @@ def test_pinned_requirements_follow_extras_and_skip_dev_tools():
     names = [p.split("==")[0] for p in pins]
     assert "radar-detector" not in names and "pytest" not in names and "nvidia-ml-py" not in names
     assert names == sorted(names) and len(names) == len(set(names))
+
+
+def test_report_records_temporal_setting(stream_bundle):
+    assert benchmark.report_bundle(stream_bundle)["temporal"] == STREAM
+
+
+@pytest.mark.parametrize("recorded", [EVAL, None])
+def test_other_or_missing_temporal_setting_refused(stream_bundle, tmp_path, no_side_effects, recorded):
+    report = report_for(stream_bundle)
+    if recorded:
+        report["bundle"]["temporal"] = report["temporal"] = recorded
+    with pytest.raises(SystemExit, match="release refused"):
+        release.make_release(stream_bundle.folder, write_report(tmp_path, report), tmp_path / "releases")
+
+
+def test_existing_report_with_temporal_at_top_level(stream_bundle):
+    report = report_for(stream_bundle)
+    report["temporal"] = STREAM
+    assert release.check_report(stream_bundle, report) == []
+    report["temporal"] = EVAL
+    assert release.check_report(stream_bundle, report)
+
+
+@pytest.mark.parametrize("header, top", [(EVAL, STREAM), (STREAM, EVAL)])
+def test_conflicting_temporal_settings_refused(stream_bundle, header, top):
+    report = report_for(stream_bundle)
+    report["bundle"]["temporal"] = header
+    report["temporal"] = top
+    assert any("temporal" in reason for reason in release.check_report(stream_bundle, report))
+
+
+def test_old_report_without_temporal_still_accepted(bundle_dir):
+    bundle = load_bundle(bundle_dir)
+    assert release.check_report(bundle, report_for(bundle)) == []
 
 
 def test_report_for_other_model_refused(bundle_dir):
@@ -135,7 +189,7 @@ def test_wheel_with_tools_refused(bundle_dir, tmp_path, no_side_effects, monkeyp
 def test_release_layout(bundle_dir, tmp_path, no_side_effects):
     out_root = tmp_path / "releases"
     folder = release.make_release(bundle_dir, write_report(tmp_path, report_for(load_bundle(bundle_dir))), out_root)
-    assert folder.parent == out_root and folder.name.startswith("radar_detector-0.1.0_run_")
+    assert folder.parent == out_root and folder.name.startswith(f"radar_detector-{installed_version()}_{bundle_dir.name}_")
     files = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
     assert (folder / "library" / "constraints.txt").read_text() == "nvidia-cudnn-cu13==9.28.1.4\nnumpy==2.5.5\n"
     assert files == sorted(["library/radar_detector-0.1.0-py3-none-any.whl", "library/constraints.txt",
@@ -164,6 +218,31 @@ def test_notes_recommend_only_passing_rows_and_list_limits(bundle_dir):
     assert bundle.raw["files"]["model.onnx"]["sha256"][:12] in notes
 
 
+@pytest.mark.parametrize("verdict, limit", [
+    ("no", "onnx fp32: cannot keep up with 30 Hz, 46.0 ms per frame on average against 33.3 ms"),
+    ("with buffering", "onnx fp32: some frames miss the 33.3 ms deadline (p99 49.4 ms)"),
+    ("yes", None)])
+def test_notes_name_settings_that_miss_the_deadline(stream_bundle, verdict, limit):
+    report = report_for(stream_bundle)
+    report["rate_hz"] = 30
+    onnx, tensorrt = report["rows"][:2]
+    # the average over all frames decides, not the one over the frames with inference
+    onnx.update(library_ms={"mean": 48.0, "p99": 49.4}, library_mean_ms=46.0, meets_deadline=verdict)
+    tensorrt.update(library_ms={"mean": 27.0, "p99": 29.0}, library_mean_ms=26.0, meets_deadline="yes")
+    notes = release.release_notes("0.2.1", stream_bundle, report, None)
+    recommended = notes.split("## Recommended settings")[1].split("## Known limits")[0]
+    assert "| 29.0 | yes |" in recommended and f"| 49.4 | {verdict} |" in recommended
+    limits = notes.split("## Known limits")[1]
+    assert "tensorrt fp16" not in limits
+    assert (limit in limits) if limit else ("onnx fp32" not in limits)
+
+
+def test_notes_from_a_report_without_speed_verdicts(bundle_dir):
+    bundle = load_bundle(bundle_dir)
+    notes = release.release_notes("0.2.1", bundle, report_for(bundle), None)
+    assert "| — | — |" in notes and "deadline (p99" not in notes and "cannot keep up" not in notes
+
+
 def test_notes_compare_with_previous_release(bundle_dir):
     bundle = load_bundle(bundle_dir)
     previous = {"library_version": "0.0.9", "model_sha256": "f" * 64, "recommended": {"onnx fp32": 50.0}}
@@ -175,10 +254,81 @@ def test_notes_compare_with_previous_release(bundle_dir):
     assert "onnx fp32: 50.0 → 46.4 ms" in changes
 
 
+@pytest.mark.parametrize("old_version, noted", [("0.2.0", True), ("0.2.1", False)])
+def test_notes_say_that_the_median_total_is_measured_differently(stream_bundle, old_version, noted):
+    previous = {"library_version": old_version, "model_sha256": "f" * 64, "recommended": {"onnx fp32": 0.9}}
+    notes = release.release_notes("0.2.1", stream_bundle, report_for(stream_bundle), previous)
+    assert ("the measurement changed, not the speed" in notes) == noted
+
+
+def test_single_frame_notes_do_not_mention_the_changed_median(bundle_dir):
+    previous = {"library_version": "0.2.0", "model_sha256": "f" * 64, "recommended": {"onnx fp32": 46.0}}
+    bundle = load_bundle(bundle_dir)
+    assert "the measurement changed" not in release.release_notes("0.2.1", bundle, report_for(bundle), previous)
+
+
 def test_previous_release_found(bundle_dir, tmp_path, no_side_effects):
     out_root = tmp_path / "releases"
     report_path = write_report(tmp_path, report_for(load_bundle(bundle_dir)))
     first = release.make_release(bundle_dir, report_path, out_root)
-    assert release.previous_release(out_root)["library_version"] == "0.1.0"
+    assert release.previous_release(out_root, load_bundle(bundle_dir))["library_version"] == installed_version()
     assert json.loads((first / "release.json").read_text())["recommended"] == {"tensorrt fp16": 26.0,
                                                                                 "onnx fp32": 46.4}
+
+
+def test_previous_release_matches_bundle_even_when_training_run_is_shared(stream_bundle, tmp_path):
+    for day, name in enumerate(["run_stream", "run_eval", None], start=1):
+        record = {"training_run": "run", "date": f"2026-12-0{day}"}
+        if name:
+            record["bundle"] = name
+        folder = tmp_path / str(day)
+        folder.mkdir()
+        (folder / "release.json").write_text(json.dumps(record))
+    assert release.previous_release(tmp_path, stream_bundle)["bundle"] == "run_stream"
+
+
+def test_legacy_release_matches_single_frame_training_run_only(bundle_dir, tmp_path):
+    for day, run in enumerate(["run", "other"], start=1):
+        folder = tmp_path / str(day)
+        folder.mkdir()
+        (folder / "release.json").write_text(json.dumps({"training_run": run, "date": f"2026-12-0{day}"}))
+    assert release.previous_release(tmp_path, load_bundle(bundle_dir))["training_run"] == "run"
+
+
+def test_stream_release_identity(stream_bundle, tmp_path, no_side_effects):
+    report = report_for(stream_bundle)
+    report["bundle"]["temporal"] = STREAM
+    folder = release.make_release(stream_bundle.folder, write_report(tmp_path, report), tmp_path / "releases")
+    assert folder.name.startswith(f"radar_detector-{installed_version()}_run_stream_")
+    record = json.loads((folder / "release.json").read_text())
+    assert record["bundle"] == "run_stream"
+    assert record["temporal"] == STREAM
+
+
+def test_notes_describe_stream_coverage(stream_bundle):
+    notes = release.release_notes("0.2.0", stream_bundle, report_for(stream_bundle), None).lower()
+    assert "window 16" in notes and "stride 1" in notes
+    assert "first 15 frames of each recording get no result" in notes
+
+
+def test_notes_describe_eval_tail(bundle_dir):
+    path = bundle_dir / "bundle.json"
+    data = json.loads(path.read_text())
+    data["temporal"] = EVAL
+    path.write_text(json.dumps(data))
+    bundle = load_bundle(bundle_dir)
+    notes = release.release_notes("0.2.0", bundle, report_for(bundle), None).lower()
+    assert "stride 8" in notes and "up to 7" in notes
+
+
+def test_notes_distinguish_published_accuracy_from_stream(stream_bundle):
+    notes = release.release_notes("0.2.0", stream_bundle, report_for(stream_bundle), None).lower()
+    assert "83.27" in notes and "86.98" in notes
+    assert "reproduced" in notes and "published setting" in notes
+
+
+def test_notes_explain_list_return_when_upgrading(bundle_dir):
+    bundle = load_bundle(bundle_dir)
+    previous = {"library_version": "0.1.0", "model_sha256": "f" * 64, "recommended": {}}
+    notes = release.release_notes("0.2.0", bundle, report_for(bundle), previous)
+    assert "detect() now returns a list" in notes

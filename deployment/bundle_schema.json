@@ -35,6 +35,12 @@
           "properties": {"split": {"type": "string"}, "frames": {"type": "integer"},
                          "backend": {"type": "string"}, "precision": {"type": "string"},
                          "metrics": {"type": "object", "additionalProperties": {"type": "number"}}}
+        },
+        "published_accuracy": {
+          "type": "object",
+          "required": ["metrics", "source", "reproduced"],
+          "properties": {"metrics": {"type": "object", "additionalProperties": {"type": "number"}},
+                         "source": {"type": "string"}, "reproduced": {"type": "boolean"}}
         }
       }
     },
@@ -104,6 +110,24 @@
                            "values": {"type": "string"}}
           }
         }
+      }
+    },
+    "temporal": {
+      "type": "object",
+      "required": ["window", "stride", "covers", "fill"],
+      "additionalProperties": false,
+      "properties": {
+        "window": {"type": "integer", "minimum": 1},
+        "stride": {"type": "integer", "minimum": 1},
+        "covers": {
+          "oneOf": [
+            {"const": "all"},
+            {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1, "uniqueItems": true}
+          ]
+        },
+        "combine": {"enum": ["latest", "mean", "max", "nms"]},
+        "fill": {"enum": ["none", "repeat_first"]},
+        "frame_period_s": {"type": "number", "exclusiveMinimum": 0}
       }
     }
   }

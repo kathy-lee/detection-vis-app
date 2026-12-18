@@ -2,7 +2,7 @@
 FFTRadNet evaluation (repo .venv)."""
 import numpy as np
 
-from tools.scoring import radial_scores
+from tools.scoring.radial_scoring import radial_scores
 
 
 def random_frames(seed, n=30):

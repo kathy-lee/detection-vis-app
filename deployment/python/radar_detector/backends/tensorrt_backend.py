@@ -5,8 +5,9 @@ precision comes from the bundle's per-precision model file, not from builder fla
 off, so "fp32" means FP32. Building takes from seconds to minutes; the engine is kept in
 cache_dir and reused while its record matches (see engine_cache).
 
-As with OnnxBackend, run() copies the frame to the GPU, runs, copies the outputs back into host
-buffers allocated once and reused, and returns only when they are on the host."""
+As with OnnxBackend, run() takes host arrays or tensors already on the GPU (DeviceTensor),
+copies host inputs to the GPU, runs, and by default copies the outputs back into host buffers
+allocated once and reused; it returns only when the outputs are ready."""
 import datetime
 import logging
 import time
@@ -18,6 +19,7 @@ from cuda.bindings import runtime as cudart
 
 from radar_detector.backends import engine_cache
 from radar_detector.backends.engine_cache import current_environment
+from radar_detector.backends.tensors import DeviceTensor, check_inputs
 from radar_detector.errors import BackendError, EngineError
 
 logger = logging.getLogger(__name__)
@@ -93,10 +95,11 @@ class TensorRTBackend:
         self._context = self._engine.create_execution_context()
         self._stream = _check(cudart.cudaStreamCreate(), "stream create")
 
-        self.output_names = []
+        self.input_names, self.output_names, self._shapes = [], [], {}
         for i in range(self._engine.num_io_tensors):
             name = self._engine.get_tensor_name(i)
             shape = tuple(self._engine.get_tensor_shape(name))
+            self._shapes[name] = shape
             dtype = np.dtype(trt.nptype(self._engine.get_tensor_dtype(name)))
             nbytes = int(np.prod(shape)) * dtype.itemsize
             # numpy owns the memory and CUDA only pins it, so outputs a caller still holds stay
@@ -108,24 +111,39 @@ class TensorRTBackend:
             self._device[name] = _check(cudart.cudaMalloc(nbytes), "device allocation")
             self._context.set_tensor_address(name, self._device[name])
             if self._engine.get_tensor_mode(name) == trt.TensorIOMode.INPUT:
-                self.input_name = name
+                self.input_names.append(name)
             else:
                 self.output_names.append(name)
         self._outputs = {name: self._host[name][1] for name in self.output_names}
+        self._device_outputs = {name: DeviceTensor(self._device[name], self._shapes[name])
+                                for name in self.output_names}
         logger.info("TensorRT %s %s engine (%s) on GPU %d", trt.__version__, precision,
                     self.options["engine"], device_id)
 
     def _copy(self, dst, src, nbytes, kind):
         _check(cudart.cudaMemcpyAsync(dst, src, nbytes, kind, self._stream), "copy")
 
-    def run(self, x: np.ndarray) -> dict:
-        """x: float32 of input_shape. Returns the output buffers, overwritten by the next call."""
-        host_ptr, host = self._host[self.input_name]
-        np.copyto(host, x)
-        self._copy(self._device[self.input_name], host_ptr, host.nbytes,
-                   cudart.cudaMemcpyKind.cudaMemcpyHostToDevice)
+    def run(self, inputs: dict, outputs_on: str = "host") -> dict:
+        """inputs: one float32 array (host) or DeviceTensor (GPU) per model input, by name.
+        outputs_on "host": the output arrays; "device": DeviceTensors of the backend's own GPU
+        memory. Either way the buffers are reused and overwritten by the next call."""
+        check_inputs(inputs, self.input_names, self._shapes)
+        if outputs_on not in ("host", "device"):
+            raise BackendError(f"outputs_on must be 'host' or 'device', not {outputs_on!r}")
+        for name, value in inputs.items():
+            if isinstance(value, DeviceTensor):
+                self._context.set_tensor_address(name, value.pointer)
+            else:
+                # the address is set on every call: a device input must not stick to the next one
+                self._context.set_tensor_address(name, self._device[name])
+                host_ptr, host = self._host[name]
+                np.copyto(host, value)
+                self._copy(self._device[name], host_ptr, host.nbytes, cudart.cudaMemcpyKind.cudaMemcpyHostToDevice)
         if not self._context.execute_async_v3(self._stream):
             raise EngineError("TensorRT execution failed")
+        if outputs_on == "device":
+            _check(cudart.cudaStreamSynchronize(self._stream), "stream synchronize")
+            return self._device_outputs
         for name in self.output_names:
             out_ptr, out = self._host[name]
             self._copy(out_ptr, self._device[name], out.nbytes, cudart.cudaMemcpyKind.cudaMemcpyDeviceToHost)
@@ -139,7 +157,7 @@ class TensorRTBackend:
             cudart.cudaHostUnregister(pointer)
         if self._stream is not None:
             cudart.cudaStreamDestroy(self._stream)
-        self._device, self._host, self._stream, self._outputs = {}, {}, None, {}
+        self._device, self._host, self._stream, self._outputs, self._device_outputs = {}, {}, None, {}, {}
         self._context = self._engine = None
 
     def __del__(self):

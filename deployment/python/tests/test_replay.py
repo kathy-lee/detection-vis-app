@@ -27,12 +27,19 @@ class FakeDetector:
 
     def __init__(self, clock, seconds=0.03):
         self.clock, self.seconds = clock, seconds
+        self.last_call = StageTimes(0.005, 0.02, 0.005)
 
-    def detect(self, frame, frame_id, timestamp=None, keep_candidates=False):
+    def detect(self, frame, frame_id, timestamp=None, seq=None, keep_candidates=False):
         self.clock.now += self.seconds
         det = {"score": 0.9, "class_id": 0, "range_m": 20.0, "azimuth_deg": 1.5, "x_m": 0.5, "y_m": 20.0}
-        return DetectionResult(frame_id, timestamp, [det], {"freespace": np.zeros((2, 2), bool)},
-                               StageTimes(0.005, 0.02, 0.005))
+        return [DetectionResult(frame_id, timestamp, [det], {"freespace": np.zeros((2, 2), bool)},
+                                self.last_call)]
+
+    def flush(self, keep_candidates=False):
+        return []
+
+    def reset(self):
+        pass
 
 
 def frames(n):
@@ -97,6 +104,37 @@ def test_replay_log_records(tmp_path):
     assert record["total_ms"] == pytest.approx(2.0 + 5.0 + 20.0 + 5.0)
     assert record["detections"][0]["range_m"] == 20.0 and "freespace" not in record
     assert "r=20.0m" in lines[0] and "1 det" in lines[0]
+
+
+class WindowDetector(FakeDetector):
+    """Returns nothing until frame 15, which completes frame 12 (3 frames late); flush returns
+    frame 13."""
+
+    def detect(self, frame, frame_id, timestamp=None, seq=None, keep_candidates=False):
+        self.clock.now += self.seconds
+        if frame_id != 15:
+            return []
+        det = {"score": 0.8, "class_id": 2, "range_m": 7.0, "azimuth_deg": -3.0, "x_m": -0.4, "y_m": 7.0}
+        return [DetectionResult(12, None, [det], {}, self.last_call, delay_frames=3)]
+
+    def flush(self, keep_candidates=False):
+        return [DetectionResult(13, None, [], {}, StageTimes(0.0, 0.0, 0.0), delay_frames=2)]
+
+
+def test_replay_prints_described_frame_and_delay(tmp_path):
+    clock = FakeClock()
+    log = tmp_path / "log.jsonl"
+    lines = []
+    window_frames = [Frame(frame_id=i, timestamp=None, data=np.zeros(1), read_s=0.002) for i in range(12, 16)]
+    run_replay(WindowDetector(clock), window_frames, fps=None, log_path=log, clock=clock.time, sleep=clock.sleep,
+               out=lines.append)
+    results = [line for line in lines if line.startswith("frame ")]
+    assert len(results) == 2
+    assert results[0].startswith("frame 12 (delay 3)") and "r=7.0m" in results[0]
+    assert results[1].startswith("frame 13 (delay 2, flushed)")
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [(r["frame_id"], r["delay_frames"], r["flushed"]) for r in records] == [(12, 3, False), (13, 2, True)]
+    assert records[0]["input_frame_id"] == 15
 
 
 def test_replay_total_uses_wait_when_read_ahead():
