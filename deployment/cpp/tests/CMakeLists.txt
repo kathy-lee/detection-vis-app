@@ -4,22 +4,33 @@ endif()
 
 add_executable(rd_tests
   main.cpp
+  test_build_engine.cpp
   test_bundle.cpp
+  test_engine_cache.cpp
   test_errors.cpp
-  test_temporal_contract.cpp)
-target_link_libraries(rd_tests PRIVATE radar_detector)
-target_include_directories(rd_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+  test_temporal_contract.cpp
+  test_tensorrt_backend.cpp)
+target_link_libraries(rd_tests PRIVATE radar_detector sdk::tensorrt sdk::cudart)
+target_include_directories(rd_tests PRIVATE
+  "${PROJECT_SOURCE_DIR}/src"
+  "${PROJECT_SOURCE_DIR}/tools")
 target_include_directories(rd_tests SYSTEM PRIVATE
   "${RD_THIRD_PARTY}/doctest"
   "${RD_THIRD_PARTY}/nlohmann"
   "${RD_THIRD_PARTY}/picosha2")
+# The small models of the Python tests; present in the repository, absent from
+# a delivered copy of this folder, where the tests that need them say so.
 target_compile_definitions(rd_tests PRIVATE
-  RD_PROJECT_VERSION="${PROJECT_VERSION}")
+  RD_PROJECT_VERSION="${PROJECT_VERSION}"
+  RD_PYTHON_TEST_DATA="${PROJECT_SOURCE_DIR}/../python/tests/data")
 target_compile_options(rd_tests PRIVATE -Wall -Wextra -Wpedantic)
 
 # One CTest case per label; each runs the doctest suite of the same name.
 add_test(NAME unit COMMAND rd_tests --test-suite=unit)
 set_tests_properties(unit PROPERTIES LABELS unit)
+
+add_test(NAME gpu COMMAND rd_tests --test-suite=gpu)
+set_tests_properties(gpu PROPERTIES LABELS gpu)
 
 # The configure step must name what is wrong with the SDK folder. Each case
 # configures this project again in a scratch folder and expects a refusal.

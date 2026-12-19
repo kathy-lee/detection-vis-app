@@ -27,4 +27,8 @@ std::string sha256_of_file(const std::filesystem::path& path) {
     return picosha2::get_hash_hex_string(hasher);
 }
 
+std::string sha256_of_bytes(std::string_view bytes) {
+    return picosha2::hash256_hex_string(bytes.begin(), bytes.end());
+}
+
 }  // namespace radar_detector::detail

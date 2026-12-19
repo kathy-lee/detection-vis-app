@@ -39,6 +39,8 @@ def test_no_hard_coded_home_path():
 
 def test_repo_env_reads_dotenv_and_environment_wins(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("# c\nMODEL_ROOTDIR=/a\nDATASET_ROOTDIR=/b\n")
+    # the shell that runs the tests may itself have the variable set
+    monkeypatch.delenv("MODEL_ROOTDIR", raising=False)
     monkeypatch.setenv("DATASET_ROOTDIR", "/c")
     env = repo_env(tmp_path)
     assert env["MODEL_ROOTDIR"] == "/a" and env["DATASET_ROOTDIR"] == "/c"

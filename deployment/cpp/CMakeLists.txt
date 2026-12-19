@@ -10,6 +10,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(RD_BUILD_TESTS "Build the tests of radar_detector" ON)
+option(RD_BUILD_TOOLS "Build the tools of radar_detector" ON)
 
 include(cmake/FindSdk.cmake)
 
@@ -59,6 +60,8 @@ configure_file(src/bundle_schema.cpp.in "${_rd_schema_source}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_rd_schema}")
 
 add_library(radar_detector
+  src/backends/engine_cache.cpp
+  src/backends/tensorrt_backend.cpp
   src/bundle.cpp
   src/logging.cpp
   src/precision_artifacts.cpp
@@ -73,7 +76,20 @@ target_include_directories(radar_detector SYSTEM PRIVATE
   "${RD_THIRD_PARTY}/nlohmann"
   "${RD_THIRD_PARTY}/json-schema-validator/src"
   "${RD_THIRD_PARTY}/picosha2")
+target_link_libraries(radar_detector PRIVATE sdk::tensorrt sdk::nvonnxparser sdk::cudart)
+# While building an engine, TensorRT loads further libraries of its own folder
+# by name (libnvinfer_builder_resource_*). The library from the tar archive
+# has no search path of its own, and the search path a linker writes by default
+# (DT_RUNPATH) only serves the program's direct dependencies. The older form
+# (DT_RPATH) also serves libraries loaded later, so everything that links this
+# library is linked with it; without it, TensorRT's folder would have to be in
+# LD_LIBRARY_PATH.
+target_link_options(radar_detector PUBLIC "LINKER:--disable-new-dtags")
 target_compile_options(radar_detector PRIVATE -Wall -Wextra -Wpedantic)
+
+if(RD_BUILD_TOOLS)
+  add_subdirectory(tools)
+endif()
 
 if(RD_BUILD_TESTS)
   enable_testing()
