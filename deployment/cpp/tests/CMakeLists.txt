@@ -1,0 +1,40 @@
+if(NOT EXISTS "${RD_THIRD_PARTY}/doctest/doctest/doctest.h")
+  message(FATAL_ERROR "radar_detector: third_party/doctest/doctest/doctest.h is missing.")
+endif()
+
+add_executable(rd_tests
+  main.cpp
+  test_errors.cpp)
+target_link_libraries(rd_tests PRIVATE radar_detector)
+target_include_directories(rd_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(rd_tests SYSTEM PRIVATE "${RD_THIRD_PARTY}/doctest")
+target_compile_definitions(rd_tests PRIVATE
+  RD_PROJECT_VERSION="${PROJECT_VERSION}")
+target_compile_options(rd_tests PRIVATE -Wall -Wextra -Wpedantic)
+
+# One CTest case per label; each runs the doctest suite of the same name.
+add_test(NAME unit COMMAND rd_tests --test-suite=unit)
+set_tests_properties(unit PROPERTIES LABELS unit)
+
+# The configure step must name what is wrong with the SDK folder. Each case
+# configures this project again in a scratch folder and expects a refusal.
+set(_rd_reconfigure
+  ${CMAKE_COMMAND} -S "${PROJECT_SOURCE_DIR}" -G "${CMAKE_GENERATOR}"
+  -DRD_BUILD_TESTS=OFF)
+
+add_test(NAME "configure names a missing SDK folder"
+  COMMAND ${_rd_reconfigure}
+    -B "${CMAKE_CURRENT_BINARY_DIR}/configure_missing_sdk"
+    "-DTENSORRT_ROOT=${CMAKE_CURRENT_BINARY_DIR}/no_such_folder")
+set_tests_properties("configure names a missing SDK folder" PROPERTIES
+  LABELS unit
+  PASS_REGULAR_EXPRESSION
+    "no_such_folder'[ \n]+does[ \n]+not[ \n]+exist\\.[ \n]+Set[ \n]+DETECTION_SDK_ROOTDIR")
+
+add_test(NAME "configure refuses another TensorRT major version"
+  COMMAND ${_rd_reconfigure}
+    -B "${CMAKE_CURRENT_BINARY_DIR}/configure_wrong_tensorrt"
+    "-DTENSORRT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/data/tensorrt_10")
+set_tests_properties("configure refuses another TensorRT major version" PROPERTIES
+  LABELS unit
+  PASS_REGULAR_EXPRESSION "radar_detector needs TensorRT 11, found 10")
