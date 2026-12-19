@@ -1,0 +1,128 @@
+{
+ "detection_fields": [
+  "score",
+  "class_id",
+  "range_m",
+  "azimuth_deg",
+  "x_m",
+  "y_m"
+ ],
+ "cases": {
+  "radial_postprocess": {
+   "about": "T-FFTRadNet post-processing of one frame's outputs",
+   "constants": {
+    "candidate_threshold": 0.1,
+    "score_threshold": 0.2,
+    "nms_iou": 0.05,
+    "freespace_threshold": 0.5,
+    "grid": {
+     "range_resolution_m": 0.5,
+     "azimuth_resolution_deg": 1.0,
+     "stride": 4,
+     "reg_mean": [
+      0.4,
+      0.4
+     ],
+     "reg_std": [
+      0.7,
+      0.7
+     ]
+    }
+   },
+   "inputs": {
+    "detection": "radial_postprocess.inputs.detection.npy",
+    "segmentation": "radial_postprocess.inputs.segmentation.npy"
+   },
+   "expected": {
+    "detections": "radial_postprocess.expected.detections.npy",
+    "candidates": "radial_postprocess.expected.candidates.npy",
+    "freespace": "radial_postprocess.expected.freespace.npy"
+   }
+  },
+  "radial_nms_equal_scores": {
+   "about": "two overlapping candidates share the top score: the earlier row is kept",
+   "constants": {
+    "score_threshold": 0.2,
+    "nms_iou": 0.05
+   },
+   "inputs": {
+    "points": "radial_nms_equal_scores.inputs.points.npy"
+   },
+   "expected": {
+    "kept": "radial_nms_equal_scores.expected.kept.npy"
+   }
+  },
+  "cruw_postprocess": {
+   "about": "T-RODNet post-processing of one frame's confidence maps",
+   "constants": {
+    "peak_threshold": 0.3,
+    "ols_threshold": 0.3,
+    "max_detections": 4,
+    "object_sizes": [
+     0.5,
+     1.0,
+     8.0
+    ],
+    "range_grid_m": [
+     1.0,
+     2.6,
+     4.2,
+     5.800000000000001,
+     7.4,
+     9.0,
+     10.600000000000001,
+     12.200000000000001,
+     13.8,
+     15.4,
+     17.0,
+     18.6,
+     20.200000000000003,
+     21.8,
+     23.400000000000002,
+     25.0
+    ],
+    "azimuth_grid_rad": [
+     -0.8,
+     -0.7157894736842105,
+     -0.6315789473684211,
+     -0.5473684210526316,
+     -0.46315789473684216,
+     -0.3789473684210527,
+     -0.2947368421052632,
+     -0.21052631578947378,
+     -0.12631578947368427,
+     -0.04210526315789476,
+     0.042105263157894646,
+     0.12631578947368416,
+     0.21052631578947367,
+     0.2947368421052632,
+     0.3789473684210525,
+     0.463157894736842,
+     0.5473684210526315,
+     0.631578947368421,
+     0.7157894736842105,
+     0.8
+    ]
+   },
+   "inputs": {
+    "confmaps": "cruw_postprocess.inputs.confmaps.npy"
+   },
+   "expected": {
+    "detections": "cruw_postprocess.expected.detections.npy",
+    "candidates": "cruw_postprocess.expected.candidates.npy"
+   }
+  },
+  "cruw_peaks": {
+   "about": "T-RODNet peak finding on one confidence map",
+   "constants": {
+    "peak_threshold": 0.3
+   },
+   "inputs": {
+    "confmap": "cruw_peaks.inputs.confmap.npy"
+   },
+   "expected": {
+    "peaks": "cruw_peaks.expected.peaks.npy"
+   }
+  }
+ }
+}

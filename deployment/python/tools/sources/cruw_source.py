@@ -35,11 +35,15 @@ class CruwSource:
     def __len__(self):
         return len(self.frame_ids)
 
+    def frame_files(self) -> list:
+        """[(frame_id, seq, path)] in feeding order; a frame's number in the recording is both."""
+        return [(k, k, self.folder / f"{k:06d}{CHIRP_SUFFIX}") for k in self.frame_ids]
+
     def __iter__(self):
-        for k in self.frame_ids:
+        for k, seq, path in self.frame_files():
             start = time.perf_counter()
-            data = np.load(self.folder / f"{k:06d}{CHIRP_SUFFIX}")
-            yield Frame(frame_id=k, timestamp=None, data=data, read_s=time.perf_counter() - start, seq=k)
+            data = np.load(path)
+            yield Frame(frame_id=k, timestamp=None, data=data, read_s=time.perf_counter() - start, seq=seq)
 
 
 def load_annotations(root: Path, sequence: str) -> dict:
