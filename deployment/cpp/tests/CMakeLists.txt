@@ -4,10 +4,15 @@ endif()
 
 add_executable(rd_tests
   main.cpp
-  test_errors.cpp)
+  test_bundle.cpp
+  test_errors.cpp
+  test_temporal_contract.cpp)
 target_link_libraries(rd_tests PRIVATE radar_detector)
 target_include_directories(rd_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_include_directories(rd_tests SYSTEM PRIVATE "${RD_THIRD_PARTY}/doctest")
+target_include_directories(rd_tests SYSTEM PRIVATE
+  "${RD_THIRD_PARTY}/doctest"
+  "${RD_THIRD_PARTY}/nlohmann"
+  "${RD_THIRD_PARTY}/picosha2")
 target_compile_definitions(rd_tests PRIVATE
   RD_PROJECT_VERSION="${PROJECT_VERSION}")
 target_compile_options(rd_tests PRIVATE -Wall -Wextra -Wpedantic)
