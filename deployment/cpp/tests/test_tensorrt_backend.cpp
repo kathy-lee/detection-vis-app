@@ -220,7 +220,7 @@ TEST_CASE("no build refuses missing engine") {
     const std::string message =
         message_of<EngineError>([&] { backend("fp16", cache.path(), false); });
     CHECK(contains(message, "fp16"));
-    CHECK(contains(message, "rd_build_engine"));
+    CHECK(contains(message, "cpp_build_engine"));
     CHECK(contains(message, "--precisions fp16"));
 }
 
@@ -256,7 +256,7 @@ TEST_CASE("engine that fails to load without build names the fix") {
         engine_cache::expected_record("fp16", source, engine_cache::current_environment(0)));
     const std::string message =
         message_of<EngineError>([&] { backend("fp16", cache.path(), false); });
-    CHECK(contains(message, "rd_build_engine"));
+    CHECK(contains(message, "cpp_build_engine"));
     // engine_is_usable only looks; it leaves the files for a person to inspect.
     engine_cache::store(
         cache.path(), "fp16", "not an engine",

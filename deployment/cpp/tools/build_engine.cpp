@@ -63,13 +63,13 @@ int main(int argc, char** argv) {
     try {
         options = rd_tools::parse_build_engine_options({argv + 1, argv + argc});
     } catch (const std::invalid_argument& error) {
-        std::cerr << "rd_build_engine: " << error.what() << "\n\n" << rd_tools::build_engine_usage;
+        std::cerr << "cpp_build_engine: " << error.what() << "\n\n" << rd_tools::build_engine_usage;
         return 2;
     }
     try {
         return run(options);
     } catch (const std::exception& error) {
-        std::cerr << "rd_build_engine: " << error.what() << std::endl;
+        std::cerr << "cpp_build_engine: " << error.what() << std::endl;
         return 1;
     }
 }

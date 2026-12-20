@@ -12,7 +12,7 @@
 namespace rd_tools {
 
 inline constexpr const char* build_engine_usage =
-    "usage: rd_build_engine <bundle> [--precisions fp32,fp16,int8] [--device 0] [--check]\n"
+    "usage: cpp_build_engine <bundle> [--precisions fp32,fp16,int8] [--device 0] [--check]\n"
     "\n"
     "Builds the TensorRT engines of a bundle into <bundle>/engine_cache, so that a\n"
     "detector with build_engine = false starts without building. An engine whose\n"

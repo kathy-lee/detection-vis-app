@@ -2,8 +2,9 @@ if(NOT EXISTS "${RD_THIRD_PARTY}/doctest/doctest/doctest.h")
   message(FATAL_ERROR "radar_detector: third_party/doctest/doctest/doctest.h is missing.")
 endif()
 
-add_executable(rd_tests
+add_executable(cpp_tests
   main.cpp
+  test_benchmark_options.cpp
   test_build_engine.cpp
   test_bundle.cpp
   test_checks.cpp
@@ -11,36 +12,41 @@ add_executable(rd_tests
   test_detector_gpu.cpp
   test_engine_cache.cpp
   test_errors.cpp
+  test_frame_reader.cpp
   test_npy.cpp
   test_radial_module.cpp
   test_radial_reference.cpp
+  test_run_files.cpp
   test_temporal_contract.cpp
   test_tensorrt_backend.cpp)
-target_link_libraries(rd_tests PRIVATE radar_detector sdk::tensorrt sdk::cudart)
-target_include_directories(rd_tests PRIVATE
+if(NOT TARGET rd_tools)
+  message(FATAL_ERROR "radar_detector: the tests also test the tools; switch RD_BUILD_TOOLS on.")
+endif()
+target_link_libraries(cpp_tests PRIVATE rd_tools radar_detector sdk::tensorrt sdk::cudart)
+target_include_directories(cpp_tests PRIVATE
   "${PROJECT_SOURCE_DIR}/src"
   "${PROJECT_SOURCE_DIR}/tools")
-target_include_directories(rd_tests SYSTEM PRIVATE
+target_include_directories(cpp_tests SYSTEM PRIVATE
   "${RD_THIRD_PARTY}/doctest"
   "${RD_THIRD_PARTY}/nlohmann"
   "${RD_THIRD_PARTY}/picosha2")
 # The small models of the Python tests; present in the repository, absent from
 # a delivered copy of this folder, where the tests that need them say so.
-target_compile_definitions(rd_tests PRIVATE
+target_compile_definitions(cpp_tests PRIVATE
   RD_PROJECT_VERSION="${PROJECT_VERSION}"
   RD_PYTHON_TEST_DATA="${PROJECT_SOURCE_DIR}/../python/tests/data"
   RD_TEST_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/cases")
-target_compile_options(rd_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(cpp_tests PRIVATE -Wall -Wextra -Wpedantic)
 
 # One CTest case per label; each runs the doctest suite of the same name.
-add_test(NAME unit COMMAND rd_tests --test-suite=unit)
+add_test(NAME unit COMMAND cpp_tests --test-suite=unit)
 set_tests_properties(unit PROPERTIES LABELS unit)
 
-add_test(NAME gpu COMMAND rd_tests --test-suite=gpu)
+add_test(NAME gpu COMMAND cpp_tests --test-suite=gpu)
 set_tests_properties(gpu PROPERTIES LABELS gpu)
 
 # Needs the reference files the Python tools write beside a bundle; no GPU.
-add_test(NAME data COMMAND rd_tests --test-suite=data)
+add_test(NAME data COMMAND cpp_tests --test-suite=data)
 set_tests_properties(data PROPERTIES LABELS data)
 
 # The configure step must name what is wrong with the SDK folder. Each case

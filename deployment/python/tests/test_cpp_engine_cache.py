@@ -15,8 +15,8 @@ pytestmark = [pytest.mark.gpu,
               pytest.mark.skipif(not BUILD_DIR, reason="RD_CPP_BUILD_DIR is not set")]
 
 
-def rd_build_engine(*arguments) -> subprocess.CompletedProcess:
-    program = Path(BUILD_DIR).resolve() / "tools" / "rd_build_engine"
+def cpp_build_engine(*arguments) -> subprocess.CompletedProcess:
+    program = Path(BUILD_DIR).resolve() / "tools" / "cpp_build_engine"
     return subprocess.run([str(program), *map(str, arguments)], capture_output=True, text=True)
 
 
@@ -35,21 +35,21 @@ def folder(tmp_path):
 
 
 def test_cpp_accepts_an_engine_built_by_python(folder):
-    assert rd_build_engine(folder, "--precisions", "fp16", "--check").returncode != 0
+    assert cpp_build_engine(folder, "--precisions", "fp16", "--check").returncode != 0
     backend = python_backend(folder, build=True)
     assert backend.options["engine"] == "built"
     backend.close()
-    checked = rd_build_engine(folder, "--precisions", "fp16", "--check")
+    checked = cpp_build_engine(folder, "--precisions", "fp16", "--check")
     assert checked.returncode == 0, checked.stdout + checked.stderr
     # and the C++ tool leaves it alone instead of building over it
     before = (folder / "engine_cache" / "fp16.engine.json").read_text()
-    reused = rd_build_engine(folder, "--precisions", "fp16")
+    reused = cpp_build_engine(folder, "--precisions", "fp16")
     assert reused.returncode == 0 and "fp16: cached" in reused.stdout, reused.stdout + reused.stderr
     assert (folder / "engine_cache" / "fp16.engine.json").read_text() == before
 
 
 def test_python_accepts_an_engine_built_by_cpp(folder):
-    built = rd_build_engine(folder, "--precisions", "fp16")
+    built = cpp_build_engine(folder, "--precisions", "fp16")
     assert built.returncode == 0 and "fp16: built" in built.stdout, built.stdout + built.stderr
     before = (folder / "engine_cache" / "fp16.engine.json").read_text()
     backend = python_backend(folder, build=False)

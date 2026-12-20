@@ -9,8 +9,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(RD_BUILD_TESTS "Build the tests of radar_detector" ON)
-option(RD_BUILD_TOOLS "Build the tools of radar_detector" ON)
+# The tools and tests are built when this folder is built on its own. A
+# project that includes this one gets only the library, unless it switches
+# them on, so their names cannot meet names of its own.
+option(RD_BUILD_TESTS "Build the tests of radar_detector" ${PROJECT_IS_TOP_LEVEL})
+option(RD_BUILD_TOOLS "Build the tools of radar_detector" ${PROJECT_IS_TOP_LEVEL})
 
 include(cmake/FindSdk.cmake)
 

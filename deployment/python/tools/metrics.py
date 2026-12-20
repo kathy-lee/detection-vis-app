@@ -40,19 +40,20 @@ def peak_rss_mb() -> float:
 
 
 class GpuMemoryPeak:
-    """Samples the GPU memory this process uses every interval_s on a thread; .peak_mb is
-    the largest sample. NVML reports per-process memory, so other processes do not count."""
+    """Samples the GPU memory one process uses every interval_s on a thread; .peak_mb is
+    the largest sample. NVML reports per-process memory, so other processes do not count.
+    pid: the process to watch, this one when not given."""
 
-    def __init__(self, device_index: int = 0, interval_s: float = 0.01):
+    def __init__(self, device_index: int = 0, interval_s: float = 0.01, pid: int | None = None):
         self.device_index, self.interval_s = device_index, interval_s
+        self.pid = os.getpid() if pid is None else pid
         self.peak_mb = 0.0
         self._stop = threading.Event()
 
     def _used_mb(self):
         import pynvml
-        pid = os.getpid()
         for p in pynvml.nvmlDeviceGetComputeRunningProcesses(self._handle):
-            if p.pid == pid and p.usedGpuMemory is not None:
+            if p.pid == self.pid and p.usedGpuMemory is not None:
                 return p.usedGpuMemory / 2**20
         return 0.0
 

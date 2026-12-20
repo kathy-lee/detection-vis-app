@@ -1,4 +1,5 @@
 import contextlib
+import importlib.metadata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from tools.benchmark import evaluate_row, render_markdown, resolve_max_drop, set
 from tools.evaluations.paths import evaluation_dir, ground_truth_path
 
 ALL_FILES = {"model.onnx", "model_fp16.onnx", "model_int8.onnx"}
+PYTHON_VERSION = importlib.metadata.version("radar-detector")
 
 
 def test_settings_all_available():
@@ -45,6 +47,7 @@ def test_missing_engine_row_failed(monkeypatch):
     monkeypatch.setattr(metrics, "GpuMemoryPeak", contextlib.nullcontext)
     row = benchmark.run_setting("/bundle", "tensorrt", "int8", 0, 5.0, None)
     assert row["result"] == "FAIL" and "tools.build_engine" in row["error"]
+    assert row["library"] == "python" and row["library_version"] == PYTHON_VERSION
 
 
 def test_frames_closed_when_detection_fails(tmp_path, monkeypatch):
@@ -101,6 +104,9 @@ def window_bundle():
 
 class NoGpu:
     peak_mb = 0.0
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
 
     def __enter__(self):
         return self
@@ -214,14 +220,14 @@ def test_run_without_inference_has_no_verdict(scripted):
     row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
     assert row["latency_ms"]["total"] is None and row["library_ms"] is None and row["meets_deadline"] is None
     md = render_markdown(report_with([measured_row(library_ms=None, meets_deadline=None)]))
-    assert any(line.startswith("| onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
+    assert any(line.startswith("| python | onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
 
 
 def test_accuracy_and_speed_verdicts_are_in_their_own_tables():
     md = render_markdown(report_with([measured_row(meets_deadline="no")]))
     accuracy, latency = md.split("## Latency")
-    header = next(line for line in latency.splitlines() if line.startswith("| backend"))
-    row = next(line for line in latency.splitlines() if line.startswith("| onnx | fp32"))
+    header = next(line for line in latency.splitlines() if line.startswith("| language | backend"))
+    row = next(line for line in latency.splitlines() if line.startswith("| python | onnx | fp32"))
     assert header.endswith("| meets deadline |") and "result" not in header
     assert row.endswith("| no |")
     assert "| meets accuracy |" in accuracy and "| yes |" in accuracy
@@ -232,8 +238,8 @@ def test_accuracy_and_speed_verdicts_are_in_their_own_tables():
 
 def test_latency_columns_are_explained_in_a_list_in_table_order():
     latency = render_markdown(report_with([measured_row()])).split("## Latency")[1].split("Backend options:")[0]
-    header = next(line for line in latency.splitlines() if line.startswith("| backend"))
-    columns = [cell.strip() for cell in header.strip("|").split("|")][2:]   # backend and precision need no text
+    header = next(line for line in latency.splitlines() if line.startswith("| language | backend"))
+    columns = [cell.strip() for cell in header.strip("|").split("|")][3:]   # language, backend and precision need no text
     items = [line for line in latency.splitlines() if line.startswith("- **")]
     explained = [name for item in items for name in item.split("**")[1].split(", ")]
     assert explained == columns
@@ -261,7 +267,7 @@ def test_report_says_the_date_is_the_benchmarks(date, text):
 
 def test_report_without_speed_verdict_still_renders():
     md = render_markdown(report_with([measured_row()]))
-    assert any(line.startswith("| onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
+    assert any(line.startswith("| python | onnx | fp32") and line.endswith("| — |") for line in md.splitlines())
 
 
 def test_result_time_adds_the_delay(scripted):
@@ -317,7 +323,7 @@ def test_window_report_shows_setting_and_delay():
     assert "window 16" in temporal and "stride 8" in temporal and "covers all" in temporal
     assert "combine mean" in temporal and "window store host" in temporal
     latency, age = md.split("## Age of the results")
-    assert "| onnx | fp32 | 11.5 / 15 | 40.0 / 50.0 / 55.0 |" in age and "library" not in age
+    assert "| python | onnx | fp32 | 11.5 / 15 | 40.0 / 50.0 / 55.0 |" in age and "library" not in age
     assert "| total | library | FPS |" in latency and "| 40.0 / 50.0 / 55.0 | 100.0 |" in latency
     assert '"total" and "library" count only the frames on which the network runs' in latency
 
@@ -330,7 +336,7 @@ def test_result_age_equation_is_below_its_table(frame_period_s, rate_hz, period)
     md = render_markdown(report_with([measured_row()], temporal=block, rate_hz=rate_hz))
     equation = f'result age = delay frames × {period} ms + "total" of the frame that completed the window'
     assert md.count(equation) == 1
-    assert md.index(equation) > md.index("| backend | precision | delay frames")
+    assert md.index(equation) > md.index("| language | backend | precision | delay frames")
     assert '"Result age" =' not in md
 
 
@@ -425,7 +431,7 @@ def test_report_has_wait_stage():
             "reference": REFERENCE, "rate_hz": 5, "environment": {"gpu": "RTX 3090"}, "date": "2026-12-03",
             "rows": [row]}
     ahead = render_markdown({**base, "read_ahead": 2})
-    header = next(line for line in ahead.splitlines() if line.startswith("| backend | precision | read"))
+    header = next(line for line in ahead.splitlines() if line.startswith("| language | backend | precision | read"))
     assert "| wait |" in header
     assert '- **total**: "wait" + the library\'s three stages.' in ahead
     assert "While one frame is processed, up to 2 following frames are already read from disk." in ahead
@@ -451,3 +457,156 @@ def test_report_md_marks_failed_rows():
     fp32_line = next(line for line in md.splitlines() if "| fp32" in line)
     assert "(-10.50, too low)" in fp16_line and fp16_line.endswith("| no |") and fp32_line.endswith("| yes |")
     assert "cudnn_conv_algo_search=DEFAULT" in md and "cudnn_conv_algo_search=HEURISTIC" in md
+
+
+def test_python_rows_name_their_library(scripted):
+    row = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    assert row["library"] == "python" and row["library_version"] == PYTHON_VERSION
+
+
+def cpp_window_run(folder):
+    """The run of the scripted fixture as cpp_benchmark would have written it: a0 is only
+    stored, a1 and b0 run the network (20 and 40 ms), a1 returns the result for a0, and each
+    recording's last frame comes from flush."""
+    from tests.cpp_run_folder import entry, frame_times, write_run
+    a = [entry("a0", emitted_at=1, delay_frames=1, candidates=np.zeros((0, 4))),
+         entry("a1", emitted_at=None, candidates=np.zeros((0, 4)))]
+    b = [entry("b0", emitted_at=None, candidates=np.zeros((0, 4)))]
+    times = [frame_times(), frame_times(inference=20.0, postprocess=4.0), frame_times(inference=40.0, postprocess=4.0)]
+    return write_run(folder, {"A": a, "B": b}, times, frames_per_recording={"A": 2, "B": 1})
+
+
+@pytest.fixture
+def cpp_scored(monkeypatch):
+    """A fake evaluation that notes what it was given to score."""
+    from tools import evaluations
+    seen = SimpleNamespace(scored=None, limit=None)
+
+    def score(folder, results, limit):
+        seen.scored = {name: [r.frame_id for r in rs] for name, rs in results.items()}
+        seen.limit = limit
+        return {"AP": 80.0, "AR": 85.0}
+
+    monkeypatch.setattr(evaluations, "evaluation_for", lambda network, dataset: SimpleNamespace(score=score))
+    monkeypatch.setattr(metrics, "GpuMemoryPeak", NoGpu)
+    return seen
+
+
+def cpp_bundle(tmp_path):
+    return SimpleNamespace(folder=tmp_path / "bundle", **vars(window_bundle()))
+
+
+def test_cpp_row_is_built_from_a_run_folder(tmp_path, cpp_scored):
+    row = benchmark.cpp_row(cpp_window_run(tmp_path / "run"), cpp_bundle(tmp_path), 30.0, None, peak_gpu_mb=321.0)
+    assert row["library"] == "cpp" and row["library_version"] == "0.1.0"
+    assert row["backend"] == "tensorrt" and row["precision"] == "fp32" and row["frames"] == 3
+    assert cpp_scored.scored == {"A": ["a0", "a1"], "B": ["b0"]}
+    assert row["scores"] == {"AP": 80.0, "AR": 85.0}
+    assert row["load_s"] == 2.5 and row["peak_rss_mb"] == 700.0 and row["peak_gpu_mb"] == 321.0
+    assert row["backend_options"]["tf32"] is False
+
+
+def test_cpp_row_has_the_statistics_of_a_python_row(tmp_path, cpp_scored, scripted):
+    cpp = benchmark.cpp_row(cpp_window_run(tmp_path / "run"), cpp_bundle(tmp_path), 30.0, None, peak_gpu_mb=0.0)
+    python = benchmark.run_setting("/bundle", "onnx", "fp32", 0, 30.0, None)
+    assert cpp["latency_ms"]["inference"]["median"] == pytest.approx(30.0)
+    assert cpp["library_ms"]["median"] == pytest.approx(35.0)
+    assert cpp["delay_frames"] == {"median": 1.0, "max": 1}
+    assert cpp["result_ms"]["median"] == pytest.approx(1000 / 30 + 2.0 + 25.0)
+    for key in ("frames", "meets_deadline", "delay_frames"):
+        assert cpp[key] == python[key]
+    for key in ("fps", "deadline_miss_rate", "library_mean_ms"):
+        assert cpp[key] == pytest.approx(python[key])
+    for stage in benchmark.STAGES:
+        assert cpp["latency_ms"][stage] == pytest.approx(python["latency_ms"][stage])
+    assert cpp["library_ms"] == pytest.approx(python["library_ms"])
+    assert cpp["result_ms"] == pytest.approx(python["result_ms"])
+
+
+def fake_program(build, body):
+    """A stand-in for cpp_benchmark in a build folder; `body` runs with the output folder in $out."""
+    program = build / "tools" / "cpp_benchmark"
+    program.parent.mkdir(parents=True)
+    program.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/arguments"\n'
+                       'while [ $# -gt 0 ]; do [ "$1" = "--out" ] && out="$2"; shift; done\n' + body + "\n")
+    program.chmod(0o755)
+    return build
+
+
+def test_cpp_setting_runs_the_program_and_reads_its_files(tmp_path, cpp_scored):
+    prepared = cpp_window_run(tmp_path / "prepared")
+    build = fake_program(tmp_path / "build", f'cp -r "{prepared}/." "$out"')
+    bundle = cpp_bundle(tmp_path)
+    row = benchmark.run_cpp_setting(bundle, build, tmp_path / "frames.json", "fp16", 3, 30.0, 5, read_ahead=0)
+    assert row["library"] == "cpp" and row["frames"] == 3 and row["scores"] == {"AP": 80.0, "AR": 85.0}
+    assert cpp_scored.limit == 5
+    arguments = (build / "tools" / "arguments").read_text()
+    assert arguments.startswith(str(bundle.folder))
+    assert f"--frames {tmp_path / 'frames.json'}" in arguments
+    assert "--precision fp16" in arguments and "--warmup-frames 3" in arguments
+    assert "--read-ahead 0" in arguments and "--limit 5" in arguments
+
+
+def test_cpp_setting_without_a_limit_passes_none(tmp_path, cpp_scored):
+    prepared = cpp_window_run(tmp_path / "prepared")
+    build = fake_program(tmp_path / "build", f'cp -r "{prepared}/." "$out"')
+    benchmark.run_cpp_setting(cpp_bundle(tmp_path), build, tmp_path / "frames.json", "fp32", 10, 30.0, None)
+    assert "--limit" not in (build / "tools" / "arguments").read_text()
+
+
+def test_cpp_setting_without_an_engine_is_a_failed_row(tmp_path, cpp_scored):
+    build = fake_program(tmp_path / "build", 'echo "cpp_benchmark: no valid int8 engine" >&2; exit 3')
+    row = benchmark.run_cpp_setting(cpp_bundle(tmp_path), build, tmp_path / "frames.json", "int8", 10, 30.0, None)
+    assert row["result"] == "FAIL" and row["library"] == "cpp"
+    assert row["backend"] == "tensorrt" and row["precision"] == "int8"
+    assert "no valid int8 engine" in row["error"]
+    assert "cpp_build_engine" in row["error"] and "--precisions int8" in row["error"]
+
+
+def test_cpp_setting_that_fails_is_a_failed_row(tmp_path, cpp_scored):
+    build = fake_program(tmp_path / "build", 'echo "cpp_benchmark: the bundle is not supported" >&2; exit 1')
+    row = benchmark.run_cpp_setting(cpp_bundle(tmp_path), build, tmp_path / "frames.json", "fp32", 10, 30.0, None)
+    assert row["result"] == "FAIL" and "the bundle is not supported" in row["error"]
+    assert "cpp_build_engine" not in row["error"]
+
+
+def test_missing_cpp_program_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="cpp_benchmark"):
+        benchmark.cpp_program(tmp_path)
+    build = fake_program(tmp_path / "build", "")
+    assert benchmark.cpp_program(build) == build / "tools" / "cpp_benchmark"
+
+
+def test_reports_without_the_library_field_show_python():
+    md = render_markdown(report_with([measured_row()]))
+    rows = [line for line in md.splitlines() if "| onnx | fp32 |" in line]
+    assert len(rows) == 2 and all(line.startswith("| python | onnx | fp32 |") for line in rows)
+    assert "- python onnx fp32:" in md
+
+
+def test_all_three_tables_show_the_language():
+    block = {"window": 16, "stride": 8, "covers": "all", "combine": "mean", "fill": "none", "frame_period_s": 1 / 30}
+    summary = {"median": 40.0, "p95": 50.0, "p99": 55.0, "mean": 41.0, "max": 60.0}
+    shared = dict(backend="tensorrt", delay_frames={"median": 11.5, "max": 15}, result_ms=summary, library_ms=summary)
+    rows = [measured_row(library="python", library_version="0.2.1", **shared),
+            measured_row(library="cpp", library_version="0.1.0", **shared)]
+    md = render_markdown(report_with(rows, temporal=block, rate_hz=30.0))
+    accuracy, rest = md.split("## Latency")
+    latency, age = rest.split("## Age of the results")
+    for table in (accuracy, latency, age.split("Backend options:")[0]):
+        lines = [line for line in table.splitlines() if line.startswith("|")]
+        assert lines[0].startswith("| language | backend | precision |")
+        assert lines[1].count("---") == lines[0].count("|") - 1
+        assert [line.split("|")[1].strip() for line in lines[2:]] == ["python", "cpp"]
+    assert "- python tensorrt fp32:" in md and "- cpp tensorrt fp32:" in md
+    # which library versions were measured stands above the tables
+    assert "Libraries: python 0.2.1, cpp 0.1.0." in accuracy
+
+
+def test_failed_cpp_row_is_listed_with_its_language():
+    failed = {"library": "cpp", "library_version": None, "backend": "tensorrt", "precision": "int8",
+              "result": "FAIL", "error": "no valid int8 engine"}
+    md = render_markdown(report_with([measured_row(), failed]))
+    assert any(line.startswith("| cpp | tensorrt | int8 |") and "not measured: no valid int8 engine" in line
+               for line in md.splitlines())
+    assert "Libraries" not in md   # nothing to say while only reports without versions are rendered

@@ -17,7 +17,7 @@ struct Options {
     int device_id = 0;               // which GPU
     int warmup_frames = 10;          // frames run at loading, so that the first real frame is not slow
     // false refuses to build an engine and needs one in <bundle>/engine_cache
-    // made earlier (rd_build_engine), so that a deployment never spends
+    // made earlier (the tool cpp_build_engine), so that a deployment never spends
     // minutes building by surprise
     bool build_engine = true;
 };

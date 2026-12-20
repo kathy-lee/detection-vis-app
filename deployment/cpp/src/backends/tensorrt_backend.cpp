@@ -162,7 +162,7 @@ struct TensorRTBackend::Impl {
               const std::filesystem::path& cache_dir, const std::string& precision,
               bool build_engine) {
         const std::string hint =
-            "build it with: rd_build_engine <bundle> --precisions " + precision;
+            "build it with: cpp_build_engine <bundle> --precisions " + precision;
         const engine_cache::Record expected = engine_cache::expected_record(
             precision, source_sha256, engine_cache::current_environment(options.device_id));
         const auto cached = engine_cache::load_valid(cache_dir, precision, expected);
