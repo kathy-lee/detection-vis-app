@@ -153,17 +153,17 @@ def test_invented_cases_hold_what_the_python_functions_give(tmp_path):
     assert len(rows) >= 3
 
 
-def test_equal_scores_case_keeps_the_earlier_candidate(tmp_path):
+def test_equal_scores_case_keeps_the_later_candidate(tmp_path):
     """Python's box_nms leaves the order of equal scores to an unstable sort; the C++ library
-    defines it. The stored expectation is the defined one."""
+    defines it: the later candidate first. The stored expectation is the defined one."""
     npy_cases.write(tmp_path)
     case = json.loads((tmp_path / "cases.json").read_text())["cases"]["radial_nms_equal_scores"]
     points = np.load(tmp_path / case["inputs"]["points"])
     kept = np.load(tmp_path / case["expected"]["kept"])
     tied = points[points[:, 2] == points[:, 2].max()]
     assert len(tied) == 2                                   # two candidates share the top score
-    np.testing.assert_array_equal(kept[0], tied[0])         # the earlier one survives
-    assert not any((kept == tied[1]).all(axis=1))           # and removes the later one, which overlaps it
+    np.testing.assert_array_equal(kept[0], tied[1])         # the later one survives
+    assert not any((kept == tied[0]).all(axis=1))           # and removes the earlier one, which overlaps it
 
 
 def test_stable_nms_equals_box_nms_without_ties():

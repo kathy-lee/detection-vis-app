@@ -27,10 +27,11 @@ CRUW_PEAK_THRESHOLD = 0.3
 
 
 def box_nms_stable(points: np.ndarray, score_threshold: float, iou_threshold: float) -> np.ndarray:
-    """box_nms with the order of equal scores defined: the earlier row first. box_nms itself
-    leaves that order to an unstable sort; where no scores are equal the two agree."""
+    """box_nms with the order of equal scores defined: the later row first, which is box_nms's
+    own sort made stable. box_nms itself leaves that order to an unstable sort; where no scores
+    are equal the two agree."""
     points = points[points[:, 2] > score_threshold]
-    points = points[np.argsort(-points[:, 2], kind="stable")]
+    points = points[np.argsort(points[:, 2], kind="stable")[::-1]]
     boxes = boxes_of(points)
     i = 0
     while i < len(points) - 1:
@@ -63,7 +64,7 @@ def _radial_nms_equal_scores():
     points = np.array([[10.0, 0.0, 0.9], [10.5, 1.0, 0.9], [30.0, 10.0, 0.5], [30.2, 10.5, 0.4],
                        [50.0, -20.0, 0.3], [20.0, 5.0, 0.1]])
     constants = {"score_threshold": 0.2, "nms_iou": 0.05}
-    return {"about": "two overlapping candidates share the top score: the earlier row is kept",
+    return {"about": "two overlapping candidates share the top score: the later row is kept",
             "inputs": {"points": points}, "constants": constants,
             "expected": {"kept": box_nms_stable(points, constants["score_threshold"], constants["nms_iou"])}}
 

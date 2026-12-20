@@ -8,6 +8,9 @@ add_executable(rd_tests
   test_bundle.cpp
   test_engine_cache.cpp
   test_errors.cpp
+  test_npy.cpp
+  test_radial_module.cpp
+  test_radial_reference.cpp
   test_temporal_contract.cpp
   test_tensorrt_backend.cpp)
 target_link_libraries(rd_tests PRIVATE radar_detector sdk::tensorrt sdk::cudart)
@@ -22,7 +25,8 @@ target_include_directories(rd_tests SYSTEM PRIVATE
 # a delivered copy of this folder, where the tests that need them say so.
 target_compile_definitions(rd_tests PRIVATE
   RD_PROJECT_VERSION="${PROJECT_VERSION}"
-  RD_PYTHON_TEST_DATA="${PROJECT_SOURCE_DIR}/../python/tests/data")
+  RD_PYTHON_TEST_DATA="${PROJECT_SOURCE_DIR}/../python/tests/data"
+  RD_TEST_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/cases")
 target_compile_options(rd_tests PRIVATE -Wall -Wextra -Wpedantic)
 
 # One CTest case per label; each runs the doctest suite of the same name.
@@ -31,6 +35,10 @@ set_tests_properties(unit PROPERTIES LABELS unit)
 
 add_test(NAME gpu COMMAND rd_tests --test-suite=gpu)
 set_tests_properties(gpu PROPERTIES LABELS gpu)
+
+# Needs the reference files the Python tools write beside a bundle; no GPU.
+add_test(NAME data COMMAND rd_tests --test-suite=data)
+set_tests_properties(data PROPERTIES LABELS data)
 
 # The configure step must name what is wrong with the SDK folder. Each case
 # configures this project again in a scratch folder and expects a refusal.

@@ -40,7 +40,7 @@
    }
   },
   "radial_nms_equal_scores": {
-   "about": "two overlapping candidates share the top score: the earlier row is kept",
+   "about": "two overlapping candidates share the top score: the later row is kept",
    "constants": {
     "score_threshold": 0.2,
     "nms_iou": 0.05

@@ -64,6 +64,9 @@ add_library(radar_detector
   src/backends/tensorrt_backend.cpp
   src/bundle.cpp
   src/logging.cpp
+  src/networks/registry.cpp
+  src/networks/t_fftradnet/common.cpp
+  src/networks/t_fftradnet/radial.cpp
   src/precision_artifacts.cpp
   src/sha256.cpp
   src/temporal/contract.cpp
@@ -86,6 +89,11 @@ target_link_libraries(radar_detector PRIVATE sdk::tensorrt sdk::nvonnxparser sdk
 # LD_LIBRARY_PATH.
 target_link_options(radar_detector PUBLIC "LINKER:--disable-new-dtags")
 target_compile_options(radar_detector PRIVATE -Wall -Wextra -Wpedantic)
+# The post-processing repeats the Python library's arithmetic term for term.
+# A multiplication and an addition must not be merged into one instruction
+# with a single rounding, or the last digit could differ on a processor that
+# has such an instruction.
+target_compile_options(radar_detector PRIVATE -ffp-contract=off)
 
 if(RD_BUILD_TOOLS)
   add_subdirectory(tools)
