@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from radar_detector.networks.t_fftradnet import radial
-from radar_detector.networks.t_fftradnet.common import _iou, boxes_of
+from radar_detector.networks.t_fftradnet.common import box_nms
 from radar_detector.networks.t_rodnet import cruw
 from tools.cpp.reference import DETECTION_FIELDS, detections_array
 
@@ -24,22 +24,6 @@ RADIAL_CONSTANTS = {
     "grid": {"range_resolution_m": 0.5, "azimuth_resolution_deg": 1.0, "stride": 4,
              "reg_mean": [0.4, 0.4], "reg_std": [0.7, 0.7]}}
 CRUW_PEAK_THRESHOLD = 0.3
-
-
-def box_nms_stable(points: np.ndarray, score_threshold: float, iou_threshold: float) -> np.ndarray:
-    """box_nms with the order of equal scores defined: the later row first, which is box_nms's
-    own sort made stable. box_nms itself leaves that order to an unstable sort; where no scores
-    are equal the two agree."""
-    points = points[points[:, 2] > score_threshold]
-    points = points[np.argsort(points[:, 2], kind="stable")[::-1]]
-    boxes = boxes_of(points)
-    i = 0
-    while i < len(points) - 1:
-        keep = np.ones(len(points), bool)
-        keep[i + 1:] = _iou(boxes[i], boxes[i + 1:]) < iou_threshold
-        points, boxes = points[keep], boxes[keep]
-        i += 1
-    return points
 
 
 def _radial_postprocess():
@@ -66,7 +50,7 @@ def _radial_nms_equal_scores():
     constants = {"score_threshold": 0.2, "nms_iou": 0.05}
     return {"about": "two overlapping candidates share the top score: the later row is kept",
             "inputs": {"points": points}, "constants": constants,
-            "expected": {"kept": box_nms_stable(points, constants["score_threshold"], constants["nms_iou"])}}
+            "expected": {"kept": box_nms(points, constants["score_threshold"], constants["nms_iou"])}}
 
 
 def _cruw_postprocess():

@@ -75,8 +75,8 @@ std::vector<double> box_nms(std::span<const double> points, double score_thresho
         }
     }
     // Rising score with equal scores in their order, then reversed: of two
-    // points with the same score the later one comes first. This is what the
-    // Python library's sort amounts to when it keeps equal scores in order.
+    // points with the same score the later one comes first, as in the Python
+    // library.
     std::stable_sort(order.begin(), order.end(),
                      [&](std::size_t a, std::size_t b) { return score_of(a) < score_of(b); });
     std::reverse(order.begin(), order.end());

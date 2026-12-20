@@ -133,7 +133,7 @@ def test_float_maps_are_compared_within_the_tolerance(both):
 
 
 # Two candidates 0.5 m apart with the same score overlap; whichever comes first in the sort
-# removes the other. Python's sort leaves that order open, the C++ library takes the later row.
+# removes the other. Both libraries take the later row first.
 TIED = [[10.0, 0.0, 0.9], [10.5, 0.0, 0.9], [40.0, 10.0, 0.5]]
 EARLIER, LATER = [TIED[0], TIED[2]], [TIED[1], TIED[2]]
 
@@ -147,46 +147,25 @@ def test_overlapping_tie_is_recognised():
     assert not has_overlapping_tie(low, **NMS) and not has_overlapping_tie(np.zeros((0, 3)), **NMS)
 
 
-def test_a_tie_python_decided_the_other_way_is_no_difference():
-    python = {"test": [result(1, EARLIER, candidates=TIED)]}
-    cpp = {"test": [result(1, LATER, candidates=TIED)]}
-    assert compare(python, cpp, nms=NMS) == []
-    # without the rule the comparison knows nothing of ties
-    plain = compare(python, cpp)
-    assert plain and all("frame 1" in d and "detection 0" in d for d in plain)
-
-
-def test_cpp_must_take_the_later_row_of_a_tie():
+def test_a_tie_decided_the_other_way_is_a_difference():
     python = {"test": [result(1, LATER, candidates=TIED)]}
     cpp = {"test": [result(1, EARLIER, candidates=TIED)]}
-    difference = only(compare(python, cpp, nms=NMS))
-    assert "frame 1" in difference and "later first" in difference
+    differences = compare(python, cpp)
+    assert differences and all("frame 1" in d and "detection 0" in d for d in differences)
 
 
-def test_equal_scores_that_do_not_overlap_may_come_in_either_order():
-    # both boxes are kept whichever comes first, but Python's sort leaves their order open too
+def test_equal_scores_in_another_order_are_a_difference():
+    # both boxes are kept whichever comes first, but their order must be the same
     apart = [[46.8, -6.2, 0.9], [64.3, -1.2, 0.9], [20.0, 30.0, 0.5]]
     assert not has_overlapping_tie(np.array(apart), **NMS)
-    python = {"test": [result(1, [apart[0], apart[1], apart[2]], candidates=apart)]}
-    cpp = {"test": [result(1, [apart[1], apart[0], apart[2]], candidates=apart)]}
-    assert compare(python, cpp, nms=NMS) == []
-    # the C++ order itself is still held to the rule
-    assert "later first" in only(compare(cpp, python, nms=NMS))
-    # and a different score order is a difference
-    wrong = {"test": [result(1, [apart[2], apart[1], apart[0]], candidates=apart)]}
-    assert compare(python, wrong, nms=NMS)
-    assert compare(python, cpp)   # without the rule, order counts
-
-
-def test_frames_without_a_tie_must_equal_python_also_with_the_rule():
-    python, cpp = run(), run()
-    cpp["test"][0].detections[0]["score"] += 1e-3
-    differences = compare(python, cpp, nms=NMS)
-    assert differences and all("frame 1" in d for d in differences)
+    python = {"test": [result(1, [apart[1], apart[0], apart[2]], candidates=apart)]}
+    cpp = {"test": [result(1, [apart[0], apart[1], apart[2]], candidates=apart)]}
+    differences = compare(python, cpp)
+    assert differences and all("frame 1" in d and ("detection 0" in d or "detection 1" in d) for d in differences)
 
 
 def test_inputs_are_not_changed(both):
     python, cpp = both
     before = copy.deepcopy(python)
-    compare(python, cpp, nms=NMS)
+    compare(python, cpp)
     assert [r.detections for r in python["test"]] == [r.detections for r in before["test"]]

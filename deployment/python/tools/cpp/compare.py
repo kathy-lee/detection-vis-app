@@ -7,16 +7,11 @@ engine must exist (python -m tools.build_engine). Compared per frame: which fram
 describes and its window fields, the candidates, the maps and the detections. Prints the
 differences and exits with 1 if there are any.
 
-T-FFTRadNet removes overlapping boxes in the order of their scores. Where two overlapping
-candidates have the same score, the Python library leaves the order to an unstable sort and the
-C++ library takes the later one first, so on such a frame the two may keep different boxes.
-There the comparison is made in three parts:
-    1. the candidates are equal on every frame;
-    2. on every frame the C++ detections are those the rule "later first" gives for the
-       Python candidates;
-    3. on every frame without overlapping candidates of equal score, the detections are equal;
-       detections of equal score may come in either order, since both are kept and Python's
-       sort leaves their order open as well."""
+The detections must be equal one by one, in the same order, on every frame. T-FFTRadNet removes
+overlapping boxes in the order of their scores, and both libraries take the later one of two
+candidates with the same score first, so this holds also where scores are equal. How many frames
+have such candidates overlapping is printed for information: those frames show that the two
+libraries follow the same rule."""
 import argparse
 import subprocess
 import sys
@@ -26,7 +21,6 @@ from pathlib import Path
 import numpy as np
 
 from radar_detector.networks.t_fftradnet.common import _iou, boxes_of
-from tools.cpp.npy_cases import box_nms_stable
 
 DETECTION_VALUES = ("score", "range_m", "azimuth_deg", "x_m", "y_m")
 WINDOW_FIELDS = ("delay_frames", "n_predictions", "partial", "source_frame_ids")
@@ -90,25 +84,10 @@ def _detections(where: str, python: list, cpp: list, tolerance: float) -> list[s
     return differences
 
 
-def _later_first(where: str, python_candidates, cpp: list, nms: dict, tolerance: float) -> list[str]:
-    """The C++ detections against the boxes the rule keeps from the Python candidates."""
-    expected = box_nms_stable(python_candidates, nms["score_threshold"], nms["nms_iou"])
-    got = np.array([[d["range_m"], d["azimuth_deg"], d["score"]] for d in cpp], np.float64).reshape(-1, 3)
-    if len(expected) != len(got) or (got.size and np.abs(expected - got).max() > tolerance):
-        return [f"{where}: the C++ detections are not those of the rule \"later first\": expected "
-                f"{expected.tolist()}, C++ {got.tolist()}"]
-    return []
-
-
-def compare(python_results: dict, cpp_results: dict, tolerance: float = 1e-4, nms: dict | None = None) -> list[str]:
+def compare(python_results: dict, cpp_results: dict, tolerance: float = 1e-4) -> list[str]:
     """The differences between two runs {recording: [DetectionResult]}, one line each; empty
-    when they are equal. Numbers may differ by `tolerance`; boolean maps must be equal.
-
-    nms: {"score_threshold", "nms_iou"} for a network whose box suppression depends on the
-    order of equal scores (T-FFTRadNet). Then a frame with overlapping candidates of equal
-    score is not held against Python's detections, detections of equal score may come in either
-    order, and on every frame the C++ detections must be those the rule "later first" gives,
-    in that order."""
+    when they are equal. Numbers may differ by `tolerance`; boolean maps must be equal; the
+    detections of a frame must come in the same order."""
     differences = [f"recording {name} is missing in the C++ results" for name in python_results
                    if name not in cpp_results]
     differences += [f"recording {name} is only in the C++ results" for name in cpp_results
@@ -127,21 +106,10 @@ def compare(python_results: dict, cpp_results: dict, tolerance: float = 1e-4, nm
             where = f"{name}, frame {p.frame_id}"
             differences += [f"{where}: {field} Python {getattr(p, field)!r}, C++ {getattr(c, field)!r}"
                             for field in WINDOW_FIELDS if getattr(p, field) != getattr(c, field)]
-            candidates = _candidates(where, p.candidates, c.candidates, tolerance)
-            differences += candidates + _maps(where, p.maps, c.maps, tolerance)
-            if nms is None or p.candidates is None:
-                differences += _detections(where, p.detections, c.detections, tolerance)
-                continue
-            differences += _later_first(where, p.candidates, c.detections, nms, tolerance)
-            if not has_overlapping_tie(p.candidates, **nms):
-                differences += _detections(where, _ordered(p.detections), _ordered(c.detections), tolerance)
+            differences += _candidates(where, p.candidates, c.candidates, tolerance)
+            differences += _maps(where, p.maps, c.maps, tolerance)
+            differences += _detections(where, p.detections, c.detections, tolerance)
     return differences
-
-
-def _ordered(detections: list) -> list:
-    """Highest score first, as they come, but with equal scores in one defined order: Python's
-    sort leaves the order of equal scores open also where both boxes are kept."""
-    return sorted(detections, key=lambda d: (-d["score"], d["range_m"], d["azimuth_deg"]))
 
 
 def tie_frames(results: dict, nms: dict) -> int:
@@ -194,12 +162,11 @@ def main():
            if bundle.network == "T_FFTRadNet" else None)
     cpp = run_cpp(bundle.folder, args.cpp_build, args.precision, args.limit)
     python = run_python(bundle.folder, args.precision, args.limit)
-    differences = compare(python, cpp, args.tolerance, nms)
+    differences = compare(python, cpp, args.tolerance)
     results = sum(len(rs) for rs in python.values())
     print(f"{args.precision}: {results} results in {len(python)} recordings compared")
     if nms:
-        print(f"  {tie_frames(python, nms)} frames have overlapping candidates of equal score; there the C++ "
-              "detections are checked against the rule \"later first\" only")
+        print(f"  {tie_frames(python, nms)} frames have overlapping candidates of equal score")
     if not differences:
         print("  no differences")
         return
