@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -99,6 +100,22 @@ inline std::filesystem::path make_bundle(const std::filesystem::path& folder,
             data[key] = value;
         }
     }
+    write_bundle_json(folder, data);
+    return folder;
+}
+
+// Writes into `folder` a bundle around the two-convolution test model
+// `model` (input and output float32 (1, 16, 8, 8)), for network "Tiny" on
+// dataset "Test", which only a test's own module can process.
+inline std::filesystem::path tiny_bundle(const std::filesystem::path& folder,
+                                         const std::filesystem::path& model) {
+    std::ifstream in(model, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    write_bytes(folder / "model.onnx", bytes);
+    json data = minimal_bundle_json(sha256_hex(bytes));
+    data["network"] = "Tiny";
+    data["dataset"] = "Test";
+    data["input"] = {{"shape", {16, 8, 8}}, {"dtype", "float32"}, {"layout", "channel,y,x"}};
     write_bundle_json(folder, data);
     return folder;
 }

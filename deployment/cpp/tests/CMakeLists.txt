@@ -6,6 +6,9 @@ add_executable(rd_tests
   main.cpp
   test_build_engine.cpp
   test_bundle.cpp
+  test_checks.cpp
+  test_detector.cpp
+  test_detector_gpu.cpp
   test_engine_cache.cpp
   test_errors.cpp
   test_npy.cpp

@@ -63,10 +63,13 @@ add_library(radar_detector
   src/backends/engine_cache.cpp
   src/backends/tensorrt_backend.cpp
   src/bundle.cpp
+  src/checks.cpp
+  src/detector.cpp
   src/logging.cpp
   src/networks/registry.cpp
   src/networks/t_fftradnet/common.cpp
   src/networks/t_fftradnet/radial.cpp
+  src/pipeline.cpp
   src/precision_artifacts.cpp
   src/sha256.cpp
   src/temporal/contract.cpp
