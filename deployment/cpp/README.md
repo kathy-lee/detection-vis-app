@@ -1,0 +1,268 @@
+# radar_detector for C++ — standalone radar object detection
+
+## 1. What it is
+
+The C++ counterpart of the Python library in [`../python`](../python/README.md). It runs the same
+model bundles and returns the same detections, without Python. Version 0.1.0.
+
+A bundle is a folder with the network (`model.onnx` and its variants per precision) and a
+`bundle.json` that describes the input, the processing constants and the reference accuracy. The
+bundles are made by the Python tools; this library only reads them.
+
+What it supports today:
+
+| | |
+|---|---|
+| Networks | T-FFTRadNet on RADIal, bundles whose preprocessing is inside the network graph |
+| Backend | TensorRT on an NVIDIA GPU (graphics processing unit) |
+| Precisions | 32-bit floating point (fp32), 16-bit floating point (fp16), 8-bit integer (int8) |
+| Frames per call | one frame in, one result out |
+
+Models that take a window of several frames (T-RODNet on CRUW) are not supported yet.
+
+On the 1,035 RADIal test frames, the C++ library returns the same detections in the same order as
+the Python library 0.2.2, in all three precisions.
+
+## 2. Build and test
+
+Needed: a C++20 compiler, CMake 3.24 or newer, Ninja, and TensorRT and the CUDA runtime unpacked
+under one folder, `<DETECTION_SDK_ROOTDIR>/tensorrt` and `<DETECTION_SDK_ROOTDIR>/cuda`. The
+repository's `.env` names that folder. The helper libraries are in `third_party/`; the build
+downloads nothing.
+
+From this folder:
+
+```bash
+set -a; source ../../.env; set +a
+cmake -S . -B build -G Ninja && cmake --build build
+ctest --test-dir build --output-on-failure -L unit    # no GPU needed
+ctest --test-dir build --output-on-failure -L gpu     # needs the GPU
+ctest --test-dir build --output-on-failure -L data    # needs the bundles and their reference files
+```
+
+The build gives the library `radar_detector` and three programs:
+
+| Program | Source | What it does |
+|---|---|---|
+| `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
+| `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
+| `build/tests/cpp_tests` | `tests/` | The tests |
+
+The programs are built only when this folder is the top-level project. A project that includes
+the library with `add_subdirectory` gets the library alone.
+
+## 3. Use the library
+
+```cpp
+#include <radar_detector/detector.hpp>
+
+radar_detector::Options options;
+options.precision = "fp16";
+radar_detector::Detector detector("/path/to/bundle", options);
+
+// frame: the bytes of one frame in the bundle's input layout
+radar_detector::FrameInfo info;
+info.frame_id = 42;                      // returned unchanged with the frame's result
+std::vector<radar_detector::Result> results = detector.detect(frame, info);
+for (const radar_detector::Result& result : results) {
+    for (const radar_detector::Detection& detection : result.detections) {
+        // detection.range_m, detection.azimuth_deg, detection.score, ...
+    }
+}
+```
+
+The public interface is the six headers in `include/radar_detector/`. They include nothing from
+TensorRT or CUDA.
+
+| Header | Content |
+|---|---|
+| `detector.hpp` | `Detector` and its `Options` |
+| `types.hpp` | `Result`, `Detection`, `Map`, `Candidates`, `FrameInfo`, `DetectOptions`, `StageTimes` |
+| `bundle.hpp` | `Bundle`: what `bundle.json` says |
+| `errors.hpp` | `BundleError`, `InputError`, `BackendError`, `EngineError` |
+| `logging.hpp` | Where the library's messages go |
+| `version.hpp` | The version string |
+
+## 4. How it works
+
+### 4.1 Creating a detector
+
+```mermaid
+flowchart TD
+    U["Detector(bundle folder, options)"] --> B["read bundle.json,<br/>check it against the schema,<br/>check the files' checksums"]
+    B --> M["pick the network module<br/>for the bundle's network and dataset"]
+    M --> C{"engine for this precision<br/>in bundle/engine_cache<br/>and still valid?"}
+    C -- yes --> L[load the engine]
+    C -- "no, build_engine = true" --> N["build the engine from the model file<br/>(minutes), store it in the cache"]
+    C -- "no, build_engine = false" --> X[EngineError]
+    N --> L
+    L --> W["run the warm-up frames"]
+    W --> R[detector ready]
+```
+
+An engine is TensorRT's compiled form of a model file for one GPU model. It is valid only for the
+model file, GPU model, TensorRT version and CUDA version it was built with. The cache is shared
+with the Python library: an engine built by one is used by the other.
+
+### 4.2 One frame
+
+```mermaid
+flowchart TD
+    F["detect(frame, info)"] --> K{"right size,<br/>no NaN or infinite values?"}
+    K -- no --> E1[InputError]
+    K -- yes --> P["module.preprocess<br/>frame into the network input"]
+    P --> I["backend.run<br/>the network on the GPU"]
+    I --> O{"outputs free of<br/>NaN and infinite values?"}
+    O -- no --> E2[BackendError]
+    O -- yes --> Q["module.postprocess<br/>outputs to detections and maps"]
+    Q --> D["return the results<br/>(one for a single-frame model)"]
+```
+
+The detector stays usable after an `InputError` or a `BackendError`. `last_call()` gives the times
+of the three stages: preprocess (with the check), inference, postprocess.
+
+For T-FFTRadNet on RADIal, `module.postprocess` does this:
+
+1. decode the detection map into candidate points (range, azimuth, score);
+2. remove overlapping boxes, highest score first; of equal scores the later candidate first;
+3. turn the segmentation output into the free-space map.
+
+### 4.3 The files in src/
+
+An arrow means "uses".
+
+```mermaid
+flowchart TD
+    subgraph public["include/radar_detector/ (public headers)"]
+        H["detector.hpp, bundle.hpp, types.hpp,<br/>errors.hpp, logging.hpp, version.hpp"]
+    end
+
+    subgraph entry["entry"]
+        DET["detector.cpp<br/>Detector: puts the parts together"]
+    end
+
+    subgraph bundle["reading the bundle"]
+        BUN["bundle.cpp<br/>reads and checks bundle.json"]
+        SCH["bundle_schema.cpp.in<br/>the schema, built into the library"]
+        ART["precision_artifacts.cpp<br/>which model file per precision"]
+        CON["temporal/contract.cpp<br/>checks the window settings"]
+    end
+
+    subgraph run["running frames"]
+        PIP["pipeline.cpp<br/>one frame: check, preprocess,<br/>inference, check, postprocess"]
+        CHK["checks.cpp<br/>finds NaN and infinite values"]
+    end
+
+    subgraph networks["networks/ (one module per network and dataset)"]
+        MOD["module.hpp<br/>interface NetworkModule"]
+        REG["registry.cpp<br/>picks the module for a bundle"]
+        RAD["t_fftradnet/radial.cpp<br/>T-FFTRadNet on RADIal"]
+        COM["t_fftradnet/common.cpp<br/>decode, box suppression"]
+    end
+
+    subgraph backends["backends/ (running the network)"]
+        BAC["backend.hpp<br/>interface Backend"]
+        TRT["tensorrt_backend.cpp<br/>TensorRT and CUDA calls"]
+        ENG["engine_cache.cpp<br/>engines on disk and their records"]
+    end
+
+    subgraph helpers["helpers"]
+        SHA["sha256.cpp<br/>checksums"]
+        LOG["logging.cpp, log.hpp<br/>messages"]
+    end
+
+    H --> DET
+    DET --> BUN
+    DET --> REG
+    DET --> TRT
+    DET --> PIP
+    BUN --> SCH
+    BUN --> CON
+    BUN --> SHA
+    DET --> ART
+    PIP --> MOD
+    PIP --> BAC
+    PIP --> CHK
+    PIP --> CON
+    REG --> RAD
+    RAD --> MOD
+    RAD --> COM
+    TRT --> BAC
+    TRT --> ENG
+    TRT --> LOG
+    ENG --> SHA
+    DET --> LOG
+```
+
+The two interfaces keep the parts apart:
+
+- **`NetworkModule`** (`networks/module.hpp`) is everything that depends on the network and the
+  dataset: the input size, preprocessing and postprocessing. A new network is a new module, listed
+  in `registry.cpp`.
+- **`Backend`** (`backends/backend.hpp`) is everything that runs the network: it offers the memory
+  of the network input and a `run()` that returns the outputs. Only `tensorrt_backend.cpp` and
+  `engine_cache.cpp` include TensorRT and CUDA headers.
+
+`pipeline.cpp` knows only these two interfaces. The tests therefore run the whole path of a frame
+with a small made-up backend, without a GPU.
+
+### 4.4 The files in tools/
+
+```mermaid
+flowchart TD
+    subgraph lib["the library"]
+        DETECTOR["Detector<br/>(public headers)"]
+        INTERNAL["tensorrt_backend, bundle data<br/>(internal headers in src/)"]
+    end
+
+    subgraph be["cpp_build_engine"]
+        BE["build_engine.cpp<br/>main"]
+        BEO["build_engine_options.hpp<br/>reads the command line"]
+    end
+
+    subgraph bm["cpp_benchmark"]
+        BM["benchmark.cpp<br/>main"]
+        BMO["benchmark_options.hpp<br/>reads the command line"]
+        FR["frame_reader.cpp<br/>frame list, reads frames<br/>ahead on a second thread"]
+        RF["run_files.cpp<br/>writes run.json and the<br/>results per recording"]
+        NPY["npy.hpp<br/>reads and writes .npy files"]
+    end
+
+    PYF["Python: tools.cpp.frame_list<br/>writes frames.json"]
+    PYB["Python: tools.benchmark, tools.cpp.compare<br/>score the results, compare with Python"]
+    CACHE[("bundle/engine_cache")]
+    OUT[("output folder")]
+
+    BE --> BEO
+    BE --> INTERNAL
+    BE --> CACHE
+    BM --> BMO
+    BM --> FR
+    BM --> RF
+    BM --> DETECTOR
+    FR --> NPY
+    RF --> NPY
+    PYF --> FR
+    RF --> OUT
+    OUT --> PYB
+    CACHE --> DETECTOR
+```
+
+- **`cpp_build_engine <bundle> [--precisions fp32,fp16,int8] [--check]`** builds the engines into
+  `<bundle>/engine_cache`, so that a detector with `build_engine = false` starts without building.
+  It is the only tool that uses internal headers of the library; a program of your own needs the
+  public ones only.
+- **`cpp_benchmark <bundle> --frames <frames.json> --out <folder> [--precision fp32]`** plays the
+  frames of a frame list through a `Detector` and writes the times of every frame and all results
+  to files. It uses the library through the public headers, as your own program would. It scores
+  nothing itself: the Python benchmark starts it, reads its files and puts a row for C++ beside
+  the Python rows in the report:
+
+  ```bash
+  # from ../python
+  uv run python -m tools.benchmark <bundle> --backends tensorrt --cpp-build ../cpp/build
+  uv run python -m tools.cpp.compare <bundle> --cpp-build ../cpp/build --precision fp16
+  ```
+
+  `frame_reader.cpp` and `run_files.cpp` are built as a small static library, `rd_tools`, so that
+  the tests can use them too.
