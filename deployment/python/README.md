@@ -91,7 +91,7 @@ for result in detector.flush():
 ```
 
 `recording` stands for your own data source. The first detector made with `backend="tensorrt"`
-builds an engine for your GPU, which takes longer; later ones load it (section 5.5).
+builds an engine for your GPU, which takes longer; later ones load it (section 5.6).
 
 ### 3.2 What you pass in
 
@@ -276,7 +276,15 @@ The path through the library is the same as in 0.2.0. What changed:
 - Deleting a `Detector` frees its GPU memory at once.
 - The benchmark reports accuracy and speed as two separate verdicts (section 6.6).
 
-### 5.4 Temporal settings in bundle.json
+### 5.4 Version 0.2.2: equal scores in a defined order
+
+T-FFTRadNet's box suppression sorts the candidates by score. Up to 0.2.1 the order of candidates
+with exactly the same score was left to NumPy's default sorting method. From 0.2.2 it is defined:
+of equal scores, the candidate that comes later in the detection map stands first. Where two
+overlapping boxes have the same score, a different one of the two may now be kept than before. The
+C++ library follows the same rule, so both libraries return the same detections in the same order.
+
+### 5.5 Temporal settings in bundle.json
 
 The `temporal` block in `bundle.json` describes the window. Bundles without it use a single frame
 per call.
@@ -293,7 +301,7 @@ per call.
 Example: with `window` 16 and `stride` 8, the model runs on frames 0–15, then 8–23, then 16–31.
 Frames 8–15 are predicted twice, and `combine` `mean` averages the two.
 
-### 5.5 TensorRT engines
+### 5.6 TensorRT engines
 
 TensorRT compiles each model file into an engine for one GPU. The first
 `Detector(..., backend="tensorrt")` for a precision builds it and keeps it in
@@ -303,7 +311,7 @@ TensorRT or CUDA changes.
 `Detector(..., build_engine=False)` refuses to build, so a program never spends time on it by
 surprise. The engine must then already exist (section 6.4).
 
-### 5.6 Precision and convolution algorithms
+### 5.7 Precision and convolution algorithms
 
 Each precision runs its own model file (`model.onnx`, `model_fp16.onnx`, `model_int8.onnx`), so
 both backends run the same graph at a given precision. The graph's input and outputs are FP32 in

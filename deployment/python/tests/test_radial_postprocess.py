@@ -53,6 +53,22 @@ def test_score_threshold_is_strict():
     assert box_nms(points, 0.2, 0.05)[:, 2].tolist() == [0.3]
 
 
+def test_equal_scores_come_later_row_first():
+    """300 boxes 5 m apart in range, so none overlaps another, with only five different scores.
+    All are kept; among equal scores the row that came later in the input stands first."""
+    rng = np.random.default_rng(0)
+    count = 300
+    ranges = 5.0 * np.arange(1, count + 1)
+    scores = rng.choice([0.3, 0.4, 0.5, 0.6, 0.7], size=count)
+    points = np.stack((ranges, np.zeros(count), scores), axis=1)
+
+    kept = box_nms(points, 0.2, 0.05)
+
+    expected = sorted(range(count), key=lambda row: (-scores[row], -row))
+    assert kept[:, 0].tolist() == ranges[expected].tolist()
+    assert kept[:, 2].tolist() == scores[expected].tolist()
+
+
 def test_freespace_is_sigmoid_at_half():
     out = outputs_with()
     out["segmentation"][0, 0, 0, 0] = -0.1

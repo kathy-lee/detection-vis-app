@@ -40,9 +40,11 @@ def _iou(box, boxes):
 def box_nms(points: np.ndarray, score_threshold: float, iou_threshold: float,
             box_length_m: float = 4.0, box_width_m: float = 1.8) -> np.ndarray:
     """Rows [range, azimuth, score] with score > score_threshold, sorted by score (highest
-    first); each kept box removes the later ones overlapping it with IoU >= iou_threshold."""
+    first; of equal scores the later input row first); each kept box removes the later ones
+    overlapping it with IoU >= iou_threshold."""
     points = points[points[:, 2] > score_threshold]
-    points = points[np.argsort(points[:, 2])[::-1]]
+    # A stable sort, so that the order of equal scores does not depend on NumPy's sorting method.
+    points = points[np.argsort(points[:, 2], kind="stable")[::-1]]
     boxes = boxes_of(points, box_length_m, box_width_m)
     i = 0
     while i < len(points) - 1:
