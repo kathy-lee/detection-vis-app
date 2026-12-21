@@ -13,16 +13,16 @@ What it supports today:
 
 | | |
 |---|---|
-| Networks | T-FFTRadNet on RADIal, bundles whose preprocessing is inside the network graph |
+| Networks | T-FFTRadNet on RADIal (one frame per call), bundles whose preprocessing is inside the network graph; T-RODNet on CRUW (a window of 16 frames) |
 | Backend | TensorRT on an NVIDIA GPU (graphics processing unit) |
 | Precisions | 32-bit floating point (fp32), 16-bit floating point (fp16), 8-bit integer (int8) |
-| Frames per call | one frame in, one result out |
 
-The library's part for models that take a window of several frames is in place (section 4.3), but
-no such network is supported yet; T-RODNet on CRUW follows.
+Of the window settings in the Python library, `combine` `nms` and `fill` `repeat_first` are not
+supported; a bundle that asks for them is refused.
 
-On the 1,035 RADIal test frames, the C++ library returns the same detections in the same order as
-the Python library 0.2.2, in all three precisions.
+The C++ library returns the same detections in the same order as the Python library 0.2.2, in all
+three precisions: on the 1,035 RADIal test frames for T-FFTRadNet, and on the four CRUW test
+recordings (about 4,400 frames) for T-RODNet, also when a frame is missing from a recording.
 
 ## 2. Build from source and run the tests
 
@@ -196,6 +196,13 @@ inference fails, breaks the window in the same way. After a gap no window joins 
 sides of it, and the results that lost a prediction because of it are marked `partial`. At the end
 of a recording, `flush()` returns the results still pending; these are not partial.
 
+For T-RODNet on CRUW, the network returns three confidence maps per frame (pedestrian, cyclist,
+car), and `module.postprocess` does this for each frame:
+
+1. find the peaks of each map: cells over the threshold that are higher than their neighbours;
+2. per class, remove peaks too close to a stronger one (object location similarity);
+3. keep the 20 strongest over all classes.
+
 ### 4.4 The files in src/
 
 An arrow means "uses".
@@ -233,6 +240,7 @@ flowchart TD
         REG["registry.cpp<br/>picks the module for a bundle"]
         RAD["t_fftradnet/radial.cpp<br/>T-FFTRadNet on RADIal"]
         COM["t_fftradnet/common.cpp<br/>decode, box suppression"]
+        CRU["t_rodnet/cruw.cpp<br/>T-RODNet on CRUW:<br/>frame layout, peaks, suppression"]
     end
 
     subgraph backends["backends/ (running the network)"]
@@ -263,6 +271,8 @@ flowchart TD
     PIP --> STO
     PIP --> ALI
     REG --> RAD
+    REG --> CRU
+    CRU --> MOD
     RAD --> MOD
     RAD --> COM
     TRT --> BAC

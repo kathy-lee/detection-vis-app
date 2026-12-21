@@ -9,6 +9,8 @@ add_executable(cpp_tests
   test_build_engine.cpp
   test_bundle.cpp
   test_checks.cpp
+  test_cruw_module.cpp
+  test_cruw_reference.cpp
   test_detector.cpp
   test_detector_gpu.cpp
   test_engine_cache.cpp

@@ -72,6 +72,7 @@ add_library(radar_detector
   src/networks/registry.cpp
   src/networks/t_fftradnet/common.cpp
   src/networks/t_fftradnet/radial.cpp
+  src/networks/t_rodnet/cruw.cpp
   src/pipeline.cpp
   src/precision_artifacts.cpp
   src/sha256.cpp

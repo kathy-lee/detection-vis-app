@@ -1,11 +1,16 @@
 """Bundle -> do the C++ and the Python library give the same results on the test frames?
 
     uv run python -m tools.cpp.compare BUNDLE --cpp-build ../cpp/build [--precision fp32] [--limit N]
+                                       [--drop-frame PLACE]
 
 Both libraries run the bundle's TensorRT engine over the same frames in the same order; the
 engine must exist (python -m tools.build_engine). Compared per frame: which frame a result
 describes and its window fields, the candidates, the maps and the detections. Prints the
 differences and exits with 1 if there are any.
+
+--drop-frame leaves one frame out of the run, named by its place in the feeding order (0 = the
+first frame). Both libraries then meet a gap at the same point, which shows whether a model that
+takes a window of frames handles it the same way in both.
 
 The detections must be equal one by one, in the same order, on every frame. T-FFTRadNet removes
 overlapping boxes in the order of their scores, and both libraries take the later one of two
@@ -13,6 +18,8 @@ candidates with the same score first, so this holds also where scores are equal.
 have such candidates overlapping is printed for information: those frames show that the two
 libraries follow the same rule."""
 import argparse
+import itertools
+import json
 import subprocess
 import sys
 import tempfile
@@ -116,29 +123,54 @@ def tie_frames(results: dict, nms: dict) -> int:
     return sum(has_overlapping_tie(r.candidates, **nms) for rs in results.values() for r in rs)
 
 
-def run_python(bundle_folder, precision: str, limit: int | None) -> dict:
+def without_frame(listed: dict, place: int) -> dict:
+    """The frame list without the frame at `place` of the feeding order (0 = the first frame,
+    counted over all recordings). The other frames keep their seq, so the libraries see a gap."""
+    total = sum(len(r["frames"]) for r in listed["recordings"])
+    if not 0 <= place < total:
+        raise SystemExit(f"--drop-frame {place}: the run has {total} frames, numbered from 0")
+    places = itertools.count()
+    return {**listed, "recordings": [{**r, "frames": list(all_but(r["frames"], places, place))}
+                                     for r in listed["recordings"]]}
+
+
+def all_but(frames, places, drop: int | None):
+    """The frames of one recording without the one whose place in the whole run is `drop`.
+    places: an iterator shared by all recordings that counts the frames of the run."""
+    for frame in frames:
+        if next(places) != drop:
+            yield frame
+
+
+def run_python(bundle_folder, precision: str, limit: int | None, drop_frame: int | None = None) -> dict:
     """The Python library with TensorRT over the test recordings, as the benchmark feeds them."""
     from radar_detector import Detector
     from tools.evaluations import evaluation_for
     detector = Detector(bundle_folder, backend="tensorrt", precision=precision, build_engine=False)
     evaluation = evaluation_for(detector.bundle.network, detector.bundle.dataset)
-    results = {}
+    results, places = {}, itertools.count()
     for name, source in evaluation.recordings(bundle_folder, limit):
         detector.reset()
         played = results.setdefault(name, [])
-        for frame in source:
+        for frame in all_but(source, places, drop_frame):
             played += detector.detect(frame.data, frame_id=frame.frame_id, seq=frame.seq, keep_candidates=True)
         played += detector.flush(keep_candidates=True)
     return results
 
 
-def run_cpp(bundle_folder, cpp_build, precision: str, limit: int | None) -> dict:
+def run_cpp(bundle_folder, cpp_build, precision: str, limit: int | None, drop_frame: int | None = None) -> dict:
     from tools.cpp import frame_list
     from tools.cpp.results import load_run
-    frames = frame_list.write(bundle_folder)
-    with tempfile.TemporaryDirectory() as out:
-        command = [str(Path(cpp_build) / "tools" / "cpp_benchmark"), str(bundle_folder), "--frames", str(frames),
-                   "--out", out, "--precision", precision] + (["--limit", str(limit)] if limit else [])
+    with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as lists:
+        command = [str(Path(cpp_build) / "tools" / "cpp_benchmark"), str(bundle_folder),
+                   "--out", out, "--precision", precision]
+        if drop_frame is None:
+            command += ["--frames", str(frame_list.write(bundle_folder))] + (["--limit", str(limit)] if limit else [])
+        else:
+            # a list of its own, already cut to the limit, so that the bundle's frame list stays whole
+            shortened = Path(lists) / frame_list.FILE_NAME
+            shortened.write_text(json.dumps(without_frame(frame_list.frame_list(bundle_folder, limit), drop_frame)))
+            command += ["--frames", str(shortened)]
         done = subprocess.run(command, capture_output=True, text=True)
         if done.returncode:
             raise SystemExit(f"cpp_benchmark failed (exit code {done.returncode}): {done.stderr.strip()}")
@@ -151,6 +183,9 @@ def main():
     parser.add_argument("--cpp-build", required=True, type=Path, help="build folder of deployment/cpp")
     parser.add_argument("--precision", default="fp32")
     parser.add_argument("--limit", type=int, help="only the first N test frames")
+    parser.add_argument("--drop-frame", type=int, metavar="PLACE",
+                        help="leave out the frame at this place of the feeding order (0 = the first), so that "
+                             "both libraries meet a gap there")
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--show", type=int, default=20, help="how many differences to print (default 20)")
     args = parser.parse_args()
@@ -160,11 +195,14 @@ def main():
     post = bundle.postprocessing
     nms = ({"score_threshold": post["score_threshold"], "nms_iou": post["nms_iou"]}
            if bundle.network == "T_FFTRadNet" else None)
-    cpp = run_cpp(bundle.folder, args.cpp_build, args.precision, args.limit)
-    python = run_python(bundle.folder, args.precision, args.limit)
+    cpp = run_cpp(bundle.folder, args.cpp_build, args.precision, args.limit, args.drop_frame)
+    python = run_python(bundle.folder, args.precision, args.limit, args.drop_frame)
     differences = compare(python, cpp, args.tolerance)
     results = sum(len(rs) for rs in python.values())
     print(f"{args.precision}: {results} results in {len(python)} recordings compared")
+    if args.drop_frame is not None:
+        partial = sum(r.partial for rs in python.values() for r in rs)
+        print(f"  frame at place {args.drop_frame} left out; {partial} results are marked partial")
     if nms:
         print(f"  {tie_frames(python, nms)} frames have overlapping candidates of equal score")
     if not differences:

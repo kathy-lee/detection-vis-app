@@ -169,3 +169,59 @@ def test_inputs_are_not_changed(both):
     before = copy.deepcopy(python)
     compare(python, cpp)
     assert [r.detections for r in python["test"]] == [r.detections for r in before["test"]]
+
+
+def listed_frames():
+    """A frame list of two recordings, three and two frames."""
+    def entry(k):
+        return {"path": f"/data/{k}.npy", "frame_id": k, "seq": k}
+    return {"limit": None, "recordings": [{"name": "one", "frames": [entry(k) for k in (0, 1, 2)]},
+                                          {"name": "two", "frames": [entry(k) for k in (10, 11)]}]}
+
+
+def ids_of(listed):
+    return {r["name"]: [f["frame_id"] for f in r["frames"]] for r in listed["recordings"]}
+
+
+@pytest.mark.parametrize("place, left", [(0, {"one": [1, 2], "two": [10, 11]}),
+                                         (2, {"one": [0, 1], "two": [10, 11]}),
+                                         (3, {"one": [0, 1, 2], "two": [11]}),
+                                         (4, {"one": [0, 1, 2], "two": [10]})])
+def test_a_frame_is_left_out_of_the_list_by_its_place_in_the_feeding_order(place, left):
+    from tools.cpp.compare import without_frame
+    listed = listed_frames()
+    assert ids_of(without_frame(listed, place)) == left
+    assert ids_of(listed) == {"one": [0, 1, 2], "two": [10, 11]}   # the list given is not changed
+
+
+def test_the_other_frames_keep_their_seq_so_that_the_gap_shows():
+    from tools.cpp.compare import without_frame
+    shortened = without_frame(listed_frames(), 1)
+    assert [f["seq"] for f in shortened["recordings"][0]["frames"]] == [0, 2]
+
+
+def test_a_place_beyond_the_frames_is_refused():
+    from tools.cpp.compare import without_frame
+    with pytest.raises(SystemExit, match="5 frames"):
+        without_frame(listed_frames(), 5)
+    with pytest.raises(SystemExit, match="5 frames"):
+        without_frame(listed_frames(), -1)
+
+
+def test_python_is_fed_the_same_frames_as_the_shortened_list():
+    """The Python side skips the frame while playing; both ways must leave out the same one."""
+    import itertools
+
+    from tools.cpp.compare import all_but, without_frame
+    listed = listed_frames()
+    for place in range(5):
+        places = itertools.count()
+        fed = {r["name"]: [f["frame_id"] for f in all_but(r["frames"], places, place)] for r in listed["recordings"]}
+        assert fed == ids_of(without_frame(listed, place))
+
+
+def test_without_a_place_every_frame_is_fed():
+    import itertools
+
+    from tools.cpp.compare import all_but
+    assert list(all_but([1, 2, 3], itertools.count(), None)) == [1, 2, 3]
