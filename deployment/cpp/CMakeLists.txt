@@ -75,7 +75,10 @@ add_library(radar_detector
   src/pipeline.cpp
   src/precision_artifacts.cpp
   src/sha256.cpp
+  src/temporal/aligner.cpp
   src/temporal/contract.cpp
+  src/temporal/gaps.cpp
+  src/temporal/window_store.cpp
   "${_rd_schema_source}"
   $<TARGET_OBJECTS:rd_json_schema_validator>)
 target_include_directories(radar_detector

@@ -15,7 +15,10 @@ namespace radar_detector {
 struct Options {
     std::string precision = "fp32";  // "fp32", "fp16" or "int8"; each runs the bundle's own file for it
     int device_id = 0;               // which GPU
-    int warmup_frames = 10;          // frames run at loading, so that the first real frame is not slow
+    // inference calls run at loading, so that the first real frame is not
+    // slow; for a model that takes a window of frames, enough frames for
+    // that many calls
+    int warmup_frames = 10;
     // false refuses to build an engine and needs one in <bundle>/engine_cache
     // made earlier (the tool cpp_build_engine), so that a deployment never spends
     // minutes building by surprise
@@ -27,12 +30,15 @@ struct DetectorAccess;
 }
 
 // One bundle, one precision, on one GPU. detect() takes one frame and returns
-// the results that are ready: one per frame for a single-frame model.
+// the results that are ready: one per frame for a single-frame model; none,
+// one or several for a model that takes a window of frames, each naming the
+// frame it describes.
 //
 // One Detector is used by one thread at a time; for parallel use create one
-// Detector per thread. Every buffer is allocated at creation; a call
-// allocates only the results it returns, which own their data and stay valid
-// after the Detector is gone.
+// Detector per thread. For a single-frame model every buffer is allocated at
+// creation and a call allocates only the results it returns; a window model
+// also keeps the outputs of frames that later calls will still predict. The
+// results own their data and stay valid after the Detector is gone.
 class Detector {
 public:
     // Loads and checks the bundle, loads or builds the engine, and runs the
@@ -46,9 +52,16 @@ public:
     // view of the caller's memory; frames come in sensor order. The results
     // ready now are returned, oldest first.
     //
+    // info.seq, a counter rising by exactly 1 per sensor frame, or
+    // info.timestamp_s together with the bundle's frame period, lets a window
+    // model notice missing frames: the results still pending are then
+    // returned marked partial and the window starts again, so that no window
+    // joins frames that were not consecutive.
+    //
     // Throws InputError if the frame has the wrong size or holds NaN or
     // infinite values, BackendError if the network fails or returns such
-    // values. The detector stays usable after either.
+    // values. The detector stays usable after either; for a window model the
+    // refused or failed frame counts as a gap.
     std::vector<Result> detect(std::span<const std::byte> frame, const FrameInfo& info,
                                DetectOptions options = {});
 

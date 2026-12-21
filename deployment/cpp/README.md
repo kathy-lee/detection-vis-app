@@ -18,7 +18,8 @@ What it supports today:
 | Precisions | 32-bit floating point (fp32), 16-bit floating point (fp16), 8-bit integer (int8) |
 | Frames per call | one frame in, one result out |
 
-Models that take a window of several frames (T-RODNet on CRUW) are not supported yet.
+The library's part for models that take a window of several frames is in place (section 4.3), but
+no such network is supported yet; T-RODNet on CRUW follows.
 
 On the 1,035 RADIal test frames, the C++ library returns the same detections in the same order as
 the Python library 0.2.2, in all three precisions.
@@ -157,7 +158,45 @@ For T-FFTRadNet on RADIal, `module.postprocess` does this:
 2. remove overlapping boxes, highest score first; of equal scores the later candidate first;
 3. turn the segmentation output into the free-space map.
 
-### 4.3 The files in src/
+### 4.3 A model that takes a window of frames
+
+Some networks take the last frames together, for example 16. The bundle's `temporal` block says
+how many frames a window holds (`window`), after how many new frames the network runs again
+(`stride`), which positions of the window each run predicts (`covers`) and how predictions of the
+same frame by several runs are combined (`combine`: `mean`, `max` or `latest`). The meaning of the
+fields is the same as in the Python library.
+
+`detect()` is still called once per frame. It returns no result, one, or several, and each result
+names the frame it describes.
+
+```mermaid
+flowchart TD
+    F["detect(frame, info)"] --> K{"right size,<br/>no NaN or infinite values?"}
+    K -- no --> E1["InputError,<br/>the next frame counts as a gap"]
+    K -- yes --> G{"frames missing<br/>before this one?"}
+    G -- yes --> FL["return the pending results marked partial,<br/>start the window again"]
+    FL --> P
+    G -- no --> P["module.preprocess into the window store"]
+    P --> C{"does a window<br/>end on this frame?"}
+    C -- "no (still filling,<br/>or between strides)" --> N["return nothing new"]
+    C -- yes --> A["window store writes the window<br/>into the network input"]
+    A --> I["backend.run<br/>the whole window, one call"]
+    I --> AL["aligner: spread the outputs onto their frames,<br/>combine overlapping predictions"]
+    AL --> Q["module.postprocess<br/>for each frame that is final now"]
+    Q --> D["return the results,<br/>each naming its frame"]
+```
+
+Example: with `window` 4 and `stride` 2, the network runs on frames 0–3, then 2–5, then 4–7.
+Frames 2 and 3 are predicted twice and `combine` `mean` averages the two. The result for frame 2
+is returned with frame 5, three frames after it came in (`delay_frames` 3).
+
+A gap is noticed from `info.seq`, a counter that rises by 1 per sensor frame, or from
+`info.timestamp_s` together with the frame period in the bundle. A frame that is refused, or whose
+inference fails, breaks the window in the same way. After a gap no window joins frames from both
+sides of it, and the results that lost a prediction because of it are marked `partial`. At the end
+of a recording, `flush()` returns the results still pending; these are not partial.
+
+### 4.4 The files in src/
 
 An arrow means "uses".
 
@@ -181,6 +220,12 @@ flowchart TD
     subgraph run["running frames"]
         PIP["pipeline.cpp<br/>one frame: check, preprocess,<br/>inference, check, postprocess"]
         CHK["checks.cpp<br/>finds NaN and infinite values"]
+    end
+
+    subgraph temporal["temporal/ (windows of frames)"]
+        GAP["gaps.cpp<br/>notices missing frames"]
+        STO["window_store.cpp<br/>keeps the last frames,<br/>writes the window"]
+        ALI["aligner.cpp<br/>outputs to their frames,<br/>combines overlaps"]
     end
 
     subgraph networks["networks/ (one module per network and dataset)"]
@@ -214,6 +259,9 @@ flowchart TD
     PIP --> BAC
     PIP --> CHK
     PIP --> CON
+    PIP --> GAP
+    PIP --> STO
+    PIP --> ALI
     REG --> RAD
     RAD --> MOD
     RAD --> COM
@@ -236,7 +284,7 @@ The two interfaces keep the parts apart:
 `pipeline.cpp` knows only these two interfaces. The tests therefore run the whole path of a frame
 with a small made-up backend, without a GPU.
 
-### 4.4 The files in tools/
+### 4.5 The files in tools/
 
 ```mermaid
 flowchart TD

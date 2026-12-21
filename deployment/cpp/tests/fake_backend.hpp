@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include <radar_detector/errors.hpp>
@@ -11,8 +12,9 @@
 
 namespace rd_test {
 
-// A backend without a GPU: the output "output" is the input times two, in the
-// shape (1, 16, 8, 8) of the two-convolution test models.
+// A backend without a GPU: the output "output" is the input times `factor`
+// (two unless changed), by default in the shape (1, 16, 8, 8) of the
+// two-convolution test models.
 class FakeBackend final : public radar_detector::detail::Backend {
 public:
     explicit FakeBackend(std::vector<std::size_t> shape = {1, 16, 8, 8}) : shape_(std::move(shape)) {
@@ -33,8 +35,11 @@ public:
         if (fail) {
             throw radar_detector::BackendError("the fake network failed");
         }
+        if (fail_unexpectedly) {
+            throw std::runtime_error("the fake network failed unexpectedly");
+        }
         for (std::size_t i = 0; i < input_.size(); ++i) {
-            output_[i] = 2.0F * input_[i];
+            output_[i] = factor * input_[i];
         }
         if (poison) {
             output_[5] = std::numeric_limits<float>::quiet_NaN();
@@ -43,8 +48,10 @@ public:
     }
 
     int runs = 0;
-    bool fail = false;    // run() throws
-    bool poison = false;  // run() returns a value that is not a number
+    float factor = 2.0F;             // output = factor * input
+    bool fail = false;               // run() throws a BackendError
+    bool fail_unexpectedly = false;  // run() throws something that is not a library error
+    bool poison = false;             // run() returns a value that is not a number
 
 private:
     std::vector<std::size_t> shape_;

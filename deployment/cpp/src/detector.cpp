@@ -46,12 +46,14 @@ struct DetectorAccess {
         auto impl = std::unique_ptr<Detector::Impl>(new Detector::Impl{bundle, nullptr, 0.0});
         impl->pipeline = std::make_unique<Pipeline>(std::move(module), bundle, std::move(backend));
 
-        // frames of zeros through the whole path; then a reset, so that the
-        // warm-up never reaches a result
-        if (options.warmup_frames > 0) {
+        // frames of zeros through the whole path, enough for warmup_frames
+        // inference calls, so that window calls are warmed up too; then a
+        // reset, so that the warm-up never reaches a result
+        const int warmup = warmup_frame_count(bundle.temporal(), options.warmup_frames);
+        if (warmup > 0) {
             const std::span<std::byte> frame = impl->pipeline->frame_buffer();
             std::memset(frame.data(), 0, frame.size());
-            for (int i = 0; i < options.warmup_frames; ++i) {
+            for (int i = 0; i < warmup; ++i) {
                 impl->pipeline->detect(frame, FrameInfo{.frame_id = i}, DetectOptions{});
             }
             impl->pipeline->reset();

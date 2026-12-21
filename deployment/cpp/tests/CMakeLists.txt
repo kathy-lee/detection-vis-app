@@ -4,6 +4,7 @@ endif()
 
 add_executable(cpp_tests
   main.cpp
+  test_aligner.cpp
   test_benchmark_options.cpp
   test_build_engine.cpp
   test_bundle.cpp
@@ -13,12 +14,15 @@ add_executable(cpp_tests
   test_engine_cache.cpp
   test_errors.cpp
   test_frame_reader.cpp
+  test_gaps.cpp
   test_npy.cpp
+  test_pipeline_windows.cpp
   test_radial_module.cpp
   test_radial_reference.cpp
   test_run_files.cpp
   test_temporal_contract.cpp
-  test_tensorrt_backend.cpp)
+  test_tensorrt_backend.cpp
+  test_window_store.cpp)
 if(NOT TARGET rd_tools)
   message(FATAL_ERROR "radar_detector: the tests also test the tools; switch RD_BUILD_TOOLS on.")
 endif()
