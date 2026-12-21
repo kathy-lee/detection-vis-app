@@ -23,14 +23,44 @@ Models that take a window of several frames (T-RODNet on CRUW) are not supported
 On the 1,035 RADIal test frames, the C++ library returns the same detections in the same order as
 the Python library 0.2.2, in all three precisions.
 
-## 2. Build and test
+## 2. Build from source and run the tests
 
-Needed: a C++20 compiler, CMake 3.24 or newer, Ninja, and TensorRT and the CUDA runtime unpacked
-under one folder, `<DETECTION_SDK_ROOTDIR>/tensorrt` and `<DETECTION_SDK_ROOTDIR>/cuda`. The
-repository's `.env` names that folder. The helper libraries are in `third_party/`; the build
+This section is for someone working in this repository: it builds the library and its programs in
+place and runs the tests. It does not install the library for another program.
+
+Needed: a C++20 compiler, CMake 3.24 or newer, Ninja, an NVIDIA driver of branch 580 or later, and
+TensorRT and the CUDA runtime (section 2.1). The helper libraries are in `third_party/`; the build
 downloads nothing.
 
-From this folder:
+### 2.1 Set up TensorRT and CUDA
+
+The library is built against TensorRT and the CUDA runtime. Neither is installed system-wide:
+both are unpacked archives under one folder, here called `<DETECTION_SDK_ROOTDIR>`. It was tested
+with TensorRT 11.5.0.63 and CUDA 13.5.37.
+
+1. Download from NVIDIA:
+   - the TensorRT archive for Linux x86_64 and CUDA 13 (a `.tar.zst` file, behind NVIDIA's licence
+     page);
+   - two CUDA archives from NVIDIA's redistributable packages: `cuda_cudart` (the runtime) and
+     `cuda_crt` (headers the runtime's headers need).
+2. Unpack the TensorRT archive into `<DETECTION_SDK_ROOTDIR>/tensorrt` and both CUDA archives into
+   `<DETECTION_SDK_ROOTDIR>/cuda`, each without the archive's own top folder, so that `include`
+   and `lib` lie directly inside.
+3. Name the folder in the repository's `.env`: `DETECTION_SDK_ROOTDIR=<the folder>`.
+
+The build looks for these files and stops with a message naming the first one that is missing:
+
+| Folder | Files it needs | Used for |
+|---|---|---|
+| `<DETECTION_SDK_ROOTDIR>/tensorrt` | `include/NvInfer.h`, `include/NvOnnxParser.h`, `lib/libnvinfer.so`, `lib/libnvonnxparser.so` | running the network and reading `model.onnx` |
+| `<DETECTION_SDK_ROOTDIR>/cuda` | `include/cuda_runtime.h`, `include/crt/host_config.h`, `lib/libcudart.so` | GPU memory and copying data to and from the GPU |
+
+It also checks that TensorRT's major version is 11 and refuses any other.
+
+### 2.2 Build and test
+
+From `deployment/cpp`. The first line loads `DETECTION_SDK_ROOTDIR` from `.env` into the shell, so
+that the build finds the two folders:
 
 ```bash
 set -a; source ../../.env; set +a
