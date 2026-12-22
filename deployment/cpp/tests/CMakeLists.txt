@@ -57,6 +57,17 @@ set_tests_properties(gpu PROPERTIES LABELS gpu)
 add_test(NAME data COMMAND cpp_tests --test-suite=data)
 set_tests_properties(data PROPERTIES LABELS data)
 
+# The installed library must be complete: a project that knows only its name
+# finds, builds against and runs it.
+add_test(NAME "outside project builds"
+  COMMAND ${CMAKE_COMMAND}
+    "-DRD_BUILD_DIR=${PROJECT_BINARY_DIR}"
+    "-DRD_OUTSIDE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/outside_project"
+    "-DRD_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/outside_project"
+    "-DRD_GENERATOR=${CMAKE_GENERATOR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/outside_project/check.cmake")
+set_tests_properties("outside project builds" PROPERTIES LABELS unit)
+
 # The configure step must name what is wrong with the SDK folder. Each case
 # configures this project again in a scratch folder and expects a refusal.
 set(_rd_reconfigure

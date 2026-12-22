@@ -26,6 +26,12 @@ FP32 and FP16 are 32-bit and 16-bit floating point, INT8 is 8-bit integer.
 **Where to read on.** To run a bundle you received, read sections 2 to 4. Section 5 explains what
 happens inside. To make a bundle from a training run, read section 6.
 
+**A C++ library** for the same bundles is in [`../cpp`](../cpp/README.md). It is for programs
+written in C++ and for PCs without Python. It runs on TensorRT only, returns the same detections
+as this library, and has its own version number. Its README describes how to build and use it and
+lists the differences; bundles are still made, scored and released with the Python tools described
+here.
+
 ## 2. Install
 
 You need Linux, `uv`, an NVIDIA GPU with a compatible driver (section 7 lists the tested one) and

@@ -1,0 +1,23 @@
+@PACKAGE_INIT@
+
+if(CMAKE_VERSION VERSION_LESS 3.24)
+  set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
+  set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE "radar_detector needs CMake 3.24 or newer")
+  return()
+endif()
+cmake_policy(VERSION 3.24)
+
+# The library is static, so a program that links it also links TensorRT and
+# the CUDA runtime. They are looked for as at the library's own build: in
+# -DTENSORRT_ROOT and -DCUDA_ROOT, else under the environment variable
+# DETECTION_SDK_ROOTDIR, else where they were when the library was built.
+if(NOT TENSORRT_ROOT AND "$ENV{DETECTION_SDK_ROOTDIR}" STREQUAL "")
+  set(TENSORRT_ROOT "@RD_TENSORRT_DIR@")
+endif()
+if(NOT CUDA_ROOT AND "$ENV{DETECTION_SDK_ROOTDIR}" STREQUAL "")
+  set(CUDA_ROOT "@RD_CUDA_DIR@")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/FindSdk.cmake")
+
+include("${CMAKE_CURRENT_LIST_DIR}/radar_detectorTargets.cmake")
+check_required_components(radar_detector)

@@ -14,6 +14,7 @@ endif()
 # them on, so their names cannot meet names of its own.
 option(RD_BUILD_TESTS "Build the tests of radar_detector" ${PROJECT_IS_TOP_LEVEL})
 option(RD_BUILD_TOOLS "Build the tools of radar_detector" ${PROJECT_IS_TOP_LEVEL})
+option(RD_INSTALL "Add the install rules of radar_detector" ${PROJECT_IS_TOP_LEVEL})
 
 include(cmake/FindSdk.cmake)
 
@@ -82,8 +83,14 @@ add_library(radar_detector
   src/temporal/window_store.cpp
   "${_rd_schema_source}"
   $<TARGET_OBJECTS:rd_json_schema_validator>)
+# The name an installed copy has, so that a project links the same name
+# whether it includes this folder or finds the installed library.
+add_library(radar_detector::radar_detector ALIAS radar_detector)
+target_compile_features(radar_detector PUBLIC cxx_std_20)
 target_include_directories(radar_detector
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(radar_detector SYSTEM PRIVATE
   "${RD_THIRD_PARTY}/nlohmann"
@@ -104,6 +111,44 @@ target_compile_options(radar_detector PRIVATE -Wall -Wextra -Wpedantic)
 # with a single rounding, or the last digit could differ on a processor that
 # has such an instruction.
 target_compile_options(radar_detector PRIVATE -ffp-contract=off)
+
+# Installed: the library, its public headers, what find_package(radar_detector)
+# needs, and the licences of the helper libraries built into it. The tools and
+# tests are not installed.
+if(RD_INSTALL)
+  include(CMakePackageConfigHelpers)
+  set(_rd_package_dir lib/cmake/radar_detector)
+
+  install(TARGETS radar_detector EXPORT radar_detectorTargets
+    ARCHIVE DESTINATION lib
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION bin)
+  install(DIRECTORY include/ DESTINATION include)
+  install(EXPORT radar_detectorTargets
+    NAMESPACE radar_detector::
+    DESTINATION ${_rd_package_dir})
+
+  configure_package_config_file(
+    cmake/radar_detectorConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/radar_detectorConfig.cmake"
+    INSTALL_DESTINATION ${_rd_package_dir})
+  # Before 1.0 a change of the middle number may change the interface.
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/radar_detectorConfigVersion.cmake"
+    COMPATIBILITY SameMinorVersion)
+  install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/radar_detectorConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/radar_detectorConfigVersion.cmake"
+    cmake/FindSdk.cmake
+    DESTINATION ${_rd_package_dir})
+
+  install(FILES "${RD_THIRD_PARTY}/nlohmann/LICENSE.MIT"
+    DESTINATION share/doc/radar_detector/licenses RENAME nlohmann_json.txt)
+  install(FILES "${RD_THIRD_PARTY}/json-schema-validator/LICENSE"
+    DESTINATION share/doc/radar_detector/licenses RENAME json-schema-validator.txt)
+  install(FILES "${RD_THIRD_PARTY}/picosha2/LICENSE"
+    DESTINATION share/doc/radar_detector/licenses RENAME picosha2.txt)
+endif()
 
 if(RD_BUILD_TOOLS)
   add_subdirectory(tools)

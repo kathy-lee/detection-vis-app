@@ -24,14 +24,27 @@ The C++ library returns the same detections in the same order as the Python libr
 three precisions: on the 1,035 RADIal test frames for T-FFTRadNet, and on the four CRUW test
 recordings (about 4,400 frames) for T-RODNet, also when a frame is missing from a recording.
 
-## 2. Build from source and run the tests
+**Where to read on.** To use the library in a program of your own, read sections 2 to 4. Section 5
+explains what happens inside. Section 6 is for work on the library itself, and section 7 lists the
+differences from the Python library.
 
-This section is for someone working in this repository: it builds the library and its programs in
-place and runs the tests. It does not install the library for another program.
+## 2. What is needed
 
-Needed: a C++20 compiler, CMake 3.24 or newer, Ninja, an NVIDIA driver of branch 580 or later, and
-TensorRT and the CUDA runtime (section 2.1). The helper libraries are in `third_party/`; the build
-downloads nothing.
+The library is delivered as source code and built with CMake on the PC that runs it.
+
+| Needed | Tested with |
+|---|---|
+| Linux on x86_64 | glibc 2.39 |
+| An NVIDIA GPU and driver of branch 580 or later | GeForce RTX 3090, driver 580.178.04 |
+| A C++20 compiler | g++ 13.3 |
+| CMake 3.24 or newer, and Ninja or Make | CMake 3.28.3 with Ninja |
+| TensorRT 11 with its C++ headers | 11.5.0.63 |
+| The CUDA runtime with its headers | 13.5.37 |
+
+The helper libraries (a JSON parser, a JSON schema validator, a checksum routine, a test framework)
+are in `third_party/` as source; the build downloads nothing. No Python is needed to build or run
+the library. Python is needed only for the tools that make bundles and score results, which are
+part of the Python library.
 
 ### 2.1 Set up TensorRT and CUDA
 
@@ -47,7 +60,10 @@ with TensorRT 11.5.0.63 and CUDA 13.5.37.
 2. Unpack the TensorRT archive into `<DETECTION_SDK_ROOTDIR>/tensorrt` and both CUDA archives into
    `<DETECTION_SDK_ROOTDIR>/cuda`, each without the archive's own top folder, so that `include`
    and `lib` lie directly inside.
-3. Name the folder in the repository's `.env`: `DETECTION_SDK_ROOTDIR=<the folder>`.
+3. Tell the build where the folder is, through the environment variable `DETECTION_SDK_ROOTDIR`.
+   In this repository it is a line in `.env`: `DETECTION_SDK_ROOTDIR=<the folder>`. Elsewhere,
+   `export DETECTION_SDK_ROOTDIR=<the folder>` does the same. Instead of the variable, the two
+   folders can be given to CMake directly: `-DTENSORRT_ROOT=<folder> -DCUDA_ROOT=<folder>`.
 
 The build looks for these files and stops with a message naming the first one that is missing:
 
@@ -58,32 +74,94 @@ The build looks for these files and stops with a message naming the first one th
 
 It also checks that TensorRT's major version is 11 and refuses any other.
 
-### 2.2 Build and test
+## 3. Build and install
 
-From `deployment/cpp`. The first line loads `DETECTION_SDK_ROOTDIR` from `.env` into the shell, so
-that the build finds the two folders:
+### 3.1 Build the library and install it
+
+From the folder that holds this README, with `DETECTION_SDK_ROOTDIR` set (section 2.1):
 
 ```bash
-set -a; source ../../.env; set +a
-cmake -S . -B build -G Ninja && cmake --build build
-ctest --test-dir build --output-on-failure -L unit    # no GPU needed
-ctest --test-dir build --output-on-failure -L gpu     # needs the GPU
-ctest --test-dir build --output-on-failure -L data    # needs the bundles and their reference files
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure -L unit      # optional; needs no GPU
+cmake --install build --prefix <install folder>
 ```
 
-The build gives the library `radar_detector` and four programs:
+The install folder then holds everything another project needs:
 
-| Program | Source | What it does |
-|---|---|---|
-| `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
-| `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
-| `build/tools/cpp_replay` | `tools/replay.cpp` | Plays one recording at the sensor's frame rate, as a live sensor would, and prints every result |
-| `build/tests/cpp_tests` | `tests/` | The tests |
+| Path under the install folder | Content |
+|---|---|
+| `include/radar_detector/` | the six public headers |
+| `lib/libradar_detector.a` | the library, as a static library |
+| `lib/cmake/radar_detector/` | the files with which CMake finds the library |
+| `share/doc/radar_detector/licenses/` | the licences of the helper libraries built into the library |
 
-The programs are built only when this folder is the top-level project. A project that includes
-the library with `add_subdirectory` gets the library alone.
+The tools and the tests are not installed; they stay in `build/`.
 
-## 3. Use the library
+### 3.2 Link it into your program
+
+A project that uses the installed library needs these lines in its `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_program LANGUAGES CXX)
+
+find_package(radar_detector 0.1 REQUIRED)
+
+add_executable(my_program main.cpp)
+target_link_libraries(my_program PRIVATE radar_detector::radar_detector)
+```
+
+and is configured with the install folder named:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=<install folder>
+cmake --build build
+```
+
+The one target brings the header folder, C++20 and the libraries of TensorRT and CUDA with it. Your
+own code includes only headers of `radar_detector`; it needs no header of TensorRT or CUDA.
+`tests/outside_project/` is such a project, and a test builds it against a fresh installation.
+
+Because the library is static, your program is linked with TensorRT and the CUDA runtime, so
+`find_package` looks for the two folders again. It takes them from `-DTENSORRT_ROOT` and
+`-DCUDA_ROOT` if given, else from `DETECTION_SDK_ROOTDIR` if set, else from where they were when
+the library was built.
+
+**Without installing.** A project can also include this folder directly. It then gets the library
+alone, without the tools and tests, under the same target name:
+
+```cmake
+add_subdirectory(<path to this folder> radar_detector)
+target_link_libraries(my_program PRIVATE radar_detector::radar_detector)
+```
+
+### 3.3 Where your program finds TensorRT and CUDA when it runs
+
+TensorRT and the CUDA runtime are shared libraries (`libnvinfer.so`, `libnvonnxparser.so`,
+`libcudart.so`) in the two folders of section 2.1. They are not copied anywhere.
+
+- **A program in its build folder** finds them by itself: CMake writes the two `lib` folders into
+  the program as its library search path.
+- **A program you install or copy elsewhere** loses that search path, because CMake removes it on
+  installation by default. Either keep it, by setting `CMAKE_INSTALL_RPATH` to the two `lib`
+  folders in your project, or name the folders when you start the program:
+
+  ```bash
+  LD_LIBRARY_PATH=<DETECTION_SDK_ROOTDIR>/tensorrt/lib:<DETECTION_SDK_ROOTDIR>/cuda/lib ./my_program
+  ```
+
+- **If the two folders are moved** after the build, the same applies.
+
+One detail explains a linker option that the library passes on to your program
+(`--disable-new-dtags`). While it builds an engine, TensorRT loads further libraries from its own
+folder by name. The search path that linkers write by default serves only the libraries a program
+names itself, not those loaded later by another library. The option selects the older form of the
+search path, which serves both.
+
+## 4. Use the library
+
+### 4.1 First example
 
 ```cpp
 #include <radar_detector/detector.hpp>
@@ -103,6 +181,14 @@ for (const radar_detector::Result& result : results) {
 }
 ```
 
+`tools/example.cpp` is this as a complete program, with error handling. It reads frames from
+`.npy` files (NumPy's array format, in which the Python tools store frames) and prints the
+detections:
+
+```bash
+build/tools/cpp_example <bundle> <frame.npy> [<frame.npy> ...]
+```
+
 The public interface is the six headers in `include/radar_detector/`. They include nothing from
 TensorRT or CUDA.
 
@@ -115,9 +201,123 @@ TensorRT or CUDA.
 | `logging.hpp` | Where the library's messages go |
 | `version.hpp` | The version string |
 
-## 4. How it works
+### 4.2 What you pass in
 
-### 4.1 Creating a detector
+`Detector(bundle folder, options)` loads the bundle. The options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `precision` | `"fp32"` | `"fp32"`, `"fp16"` or `"int8"`; each runs the bundle's own model file for it. |
+| `device_id` | 0 | Which GPU. |
+| `warmup_frames` | 10 | Network runs at loading, so that the first real frame is not slow. |
+| `build_engine` | `true` | `false` refuses to build a TensorRT engine and needs one made earlier with `cpp_build_engine`, so that a deployed program never spends minutes building by surprise. |
+
+`detect(frame, info)` takes one frame:
+
+| Argument | Meaning |
+|---|---|
+| `frame` | The bytes of one radar frame, as a view (`std::span<const std::byte>`) of your memory, in the shape and data type that `input` in `bundle.json` names. T-FFTRadNet takes complex numbers of two 32-bit floats (512 range, 256 Doppler, 16 receivers; 16.8 MB). T-RODNet takes 32-bit floats (128 range, 128 azimuth, 2 for real and imaginary part; 0.13 MB). The library does not keep the view after the call. |
+| `info.frame_id` | Your label for the frame. Its result carries the same label. |
+| `info.timestamp_s` | Optional. The frame's time **in seconds**. |
+| `info.seq` | Optional. The sensor's frame counter, which rises by 1 per frame. It lets the library notice a missing frame. |
+| `options.keep_candidates` | Optional. Also return the points before thresholding, which accuracy scoring needs. |
+
+### 4.3 What you get back
+
+`detect()` returns a **vector** of results, oldest first. A single-frame model returns exactly one
+per call. A window model returns an empty vector while its first window fills; later the vector
+may hold results for earlier frames. The results own their data and stay valid after the detector
+is gone.
+
+Each `Result` describes one frame:
+
+| Field | Meaning |
+|---|---|
+| `frame_id`, `timestamp_s` | The label and time of the frame that the result describes. |
+| `detections` | The detected objects, highest score first (below). |
+| `delay_frames` | How many frames after the described frame the result came out. |
+| `n_predictions` | How many network runs predicted this frame. |
+| `partial` | `true` if a gap reduced the predictions. The natural start and end of a recording do not count. |
+| `maps` | Further outputs of the model by name: T-FFTRadNet's `freespace` map. Empty for T-RODNet. A `Map` holds a shape, an element type and the elements as bytes in row-major order. |
+| `source_frame_ids` | The frames the result was computed from. |
+| `stage_times` | Seconds spent on preprocessing, inference and post-processing. |
+| `candidates` | Only with `keep_candidates`: the points before thresholding. |
+
+Each `Detection`:
+
+| Field | Meaning |
+|---|---|
+| `score` | How confident the model is; higher is more confident. |
+| `class_id` | Position in the bundle's class list (`detector.bundle().class_names()`): 0 vehicle for T-FFTRadNet; 0 pedestrian, 1 cyclist, 2 car for T-RODNet. |
+| `range_m`, `azimuth_deg` | Distance in metres and horizontal angle in degrees, 0 straight ahead. |
+| `x_m`, `y_m` | The same position in metres: `x_m` to the right of the sensor, `y_m` ahead of it. |
+
+`detector.last_call()` gives the three stage times of the last `detect()` call, and
+`detector.load_seconds()` how long creating the detector took.
+
+### 4.4 Recordings and gaps
+
+Between two recordings, call one of these, so that no window joins frames from both:
+
+- `flush()` returns the results still pending, then resets the detector.
+- `reset()` discards pending results and starts afresh.
+
+A missing frame within a recording is a **gap**. On a gap, `detect()` returns the results still
+pending from the old window, marked `partial`, starts a new window and logs a warning. The library
+notices a gap in two ways:
+
+- **With `seq` on both frames:** any step other than 1 is a gap.
+- **Otherwise, with timestamps and a frame period in the bundle:** a time that goes backwards or
+  advances by more than 1.5 periods is a gap.
+
+Timestamps must be in seconds. In milliseconds every frame looks like a gap, so the window never
+fills and no results come. Without counters or usable timestamps, call `flush()` or `reset()`
+yourself where frames are missing.
+
+### 4.5 Errors, threads and logging
+
+The library reports problems by exceptions. All four derive from `radar_detector::Error`, which
+derives from `std::runtime_error`:
+
+| Error | Cause |
+|---|---|
+| `BundleError` | The bundle folder is missing or damaged, a file was changed, or the bundle asks for something this library does not support. |
+| `InputError` | A frame of the wrong size, or with NaN (not a number) or infinite values. |
+| `BackendError` | The network could not be loaded or run, an unknown precision, or NaN or infinite values in the network's output. |
+| `EngineError` | No usable TensorRT engine: none is cached and building was not allowed, or the build failed. |
+
+After an `InputError` or a `BackendError` from `detect()` the detector stays usable. For a window
+model the refused or failed frame counts as a gap.
+
+**One Detector per thread.** A detector reuses its buffers for every frame, so it must not be
+called from two threads at once. For parallel use, create one detector per thread.
+
+**Logging.** By default the library writes warnings and errors to the standard error output and
+drops the rest. `radar_detector::set_log_function` (in `logging.hpp`) sends every message, with
+its level, to a function of yours instead.
+
+### 4.6 Saving one copy of the frame: `frame_buffer()`
+
+`detect()` copies the frame into memory from which the GPU can fetch it. For a large frame this
+copy is measurable: about 0.9 ms for a RADIal frame of 16.8 MB.
+
+`detector.frame_buffer()` returns that memory, sized for exactly one frame. A program that writes
+the frame there in the first place (for example as the destination of its read from the sensor)
+and passes the same memory to `detect()` saves the copy:
+
+```cpp
+std::span<std::byte> buffer = detector.frame_buffer();
+read_next_frame_into(buffer);            // your own function
+detector.detect(buffer, info);
+```
+
+This holds for a single-frame model whose frame is the network's input as it is, which is the case
+for the T-FFTRadNet bundles this library supports. For a window model the frame is copied into the
+window as usual, and the call works the same way.
+
+## 5. How it works
+
+### 5.1 Creating a detector
 
 ```mermaid
 flowchart TD
@@ -142,7 +342,7 @@ instructions the library computes them with those instructions (about 2 GB per s
 workstation); on any other processor it uses PicoSHA2, which gives the same checksums about 14 times
 more slowly. The library asks the processor when it runs, so one build serves both.
 
-### 4.2 One frame
+### 5.2 One frame
 
 ```mermaid
 flowchart TD
@@ -165,7 +365,7 @@ For T-FFTRadNet on RADIal, `module.postprocess` does this:
 2. remove overlapping boxes, highest score first; of equal scores the later candidate first;
 3. turn the segmentation output into the free-space map.
 
-### 4.3 A model that takes a window of frames
+### 5.3 A model that takes a window of frames
 
 Some networks take the last frames together, for example 16. The bundle's `temporal` block says
 how many frames a window holds (`window`), after how many new frames the network runs again
@@ -210,7 +410,7 @@ car), and `module.postprocess` does this for each frame:
 2. per class, remove peaks too close to a stronger one (object location similarity);
 3. keep the 20 strongest over all classes.
 
-### 4.4 The files in src/
+### 5.4 The files in src/
 
 An arrow means "uses".
 
@@ -301,7 +501,7 @@ The two interfaces keep the parts apart:
 `pipeline.cpp` knows only these two interfaces. The tests therefore run the whole path of a frame
 with a small made-up backend, without a GPU.
 
-### 4.5 The files in tools/
+### 5.5 The files in tools/
 
 ```mermaid
 flowchart TD
@@ -403,5 +603,86 @@ flowchart TD
   per second) or `--max-speed`. `replay.cpp` is also a longer example of a program that uses the
   library.
 
+- **`cpp_example <bundle> <frame.npy> [<frame.npy> ...]`** is the smallest complete program
+  (section 4.1).
+
   `frame_reader.cpp`, `run_files.cpp` and `replay_loop.cpp` are built as a small static library,
   `rd_tools`, so that the tests can use them too.
+
+## 6. Build from source and run the tests
+
+This section is for someone working in this repository: it builds the library and its programs in
+place and runs the tests. It does not install the library for another program.
+
+From `deployment/cpp`. The first line loads `DETECTION_SDK_ROOTDIR` and `MODEL_ROOTDIR` from `.env`
+into the shell, so that the build finds TensorRT and CUDA and the tests find the bundles:
+
+```bash
+set -a; source ../../.env; set +a
+cmake -S . -B build -G Ninja && cmake --build build
+ctest --test-dir build --output-on-failure -L unit    # no GPU needed
+ctest --test-dir build --output-on-failure -L gpu     # needs the GPU
+ctest --test-dir build --output-on-failure -L data    # needs the bundles and their reference files
+```
+
+The build gives the library `radar_detector` and five programs:
+
+| Program | Source | What it does |
+|---|---|---|
+| `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
+| `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
+| `build/tools/cpp_replay` | `tools/replay.cpp` | Plays one recording at the sensor's frame rate, as a live sensor would, and prints every result |
+| `build/tools/cpp_example` | `tools/example.cpp` | The smallest complete program: frames in, detections printed |
+| `build/tests/cpp_tests` | `tests/` | The tests |
+
+The programs are built only when this folder is the top-level project. A project that includes
+the library with `add_subdirectory` gets the library alone.
+
+The tests come in three groups:
+
+| Group | Needs | What it checks |
+|---|---|---|
+| `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Three further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder, and one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it. |
+| `gpu` | the GPU | Engine building and caching, and the detector on a small test model. |
+| `data` | the bundles under `MODEL_ROOTDIR` and the reference files beside them | The post-processing on real network outputs, against values the Python library computed. The reference files are written by `uv run python -m tools.cpp.reference <bundle>` in `../python`. |
+
+Whether the whole library returns what the Python library returns, on all test frames and on the
+GPU, is checked by `tools.cpp.compare` (section 5.5).
+
+## 7. Differences from the Python library
+
+Both libraries read the same bundles, share the engine cache and return the same detections. They
+differ in this:
+
+| | Python library | C++ library |
+|---|---|---|
+| Backends | ONNX Runtime and TensorRT | TensorRT only |
+| T-FFTRadNet bundles | with preprocessing inside or outside the network graph | only with preprocessing inside the graph (the `_in_graph` bundles) |
+| Window settings | all | `combine` `nms` and `fill` `repeat_first` are refused with a `BundleError` |
+| Where a window model keeps its frames | in host or GPU memory (`window_store`) | in host memory |
+| A frame | a NumPy array; shape and data type are checked | bytes; the size is checked |
+| A detection | a dictionary | a struct |
+| Making and scoring bundles | export, precision models, benchmark with scoring, release | none; `cpp_benchmark` writes files that the Python benchmark scores |
+| Replay without a frame rate in the bundle | plays at 5 frames per second | asks for `--fps` or `--max-speed` |
+| Version | 0.2.2 | 0.1.0, counted separately |
+
+**Speed.** Measured on 2026-12-21 on the RTX 3090, both libraries in the same session on TensorRT:
+the time of one `detect()` call in which the network runs, in milliseconds, as median / 99th
+percentile.
+
+| Bundle | Precision | Python | C++ |
+|---|---|---|---|
+| T-FFTRadNet | fp32 | 13.7 / 14.1 | 13.3 / 13.8 |
+| T-FFTRadNet | fp16 | 7.7 / 8.1 | 7.2 / 7.5 |
+| T-FFTRadNet | int8 | 6.7 / 7.3 | 6.2 / 6.5 |
+| T-RODNet `_eval` | fp32 | 33.2 / 34.2 | 30.6 / 31.0 |
+| T-RODNet `_eval` | fp16 | 22.2 / 23.3 | 19.5 / 19.8 |
+| T-RODNet `_eval` | int8 | 21.4 / 22.3 | 18.5 / 18.7 |
+| T-RODNet `_stream` | fp32 | 31.5 / 32.0 | 31.0 / 31.4 |
+| T-RODNet `_stream` | fp16 | 19.7 / 20.0 | 19.1 / 19.3 |
+| T-RODNet `_stream` | int8 | 19.2 / 19.5 | 18.5 / 18.8 |
+
+Most of each call is the network on the GPU, which takes the same time in both. The C++ library
+gains in the steps around it, most for the `_eval` bundle, whose post-processing takes 0.5 ms
+instead of 3.0 ms. Creating a detector takes about 1 second in both. Accuracy is the same in both,
+since the detections are the same; the Python README lists it per bundle and precision.
