@@ -38,11 +38,16 @@ target_include_directories(cpp_tests SYSTEM PRIVATE
   "${RD_THIRD_PARTY}/doctest"
   "${RD_THIRD_PARTY}/nlohmann"
   "${RD_THIRD_PARTY}/picosha2")
-# The small models of the Python tests; present in the repository, absent from
-# a delivered copy of this folder, where the tests that need them say so.
+# The small models of the Python tests. A release packs them into this folder;
+# in the repository they sit with the Python tests. Where neither exists, the
+# tests that need them say so.
+set(_rd_test_models "${CMAKE_CURRENT_SOURCE_DIR}/data/models")
+if(NOT EXISTS "${_rd_test_models}/tiny_fp32.onnx")
+  set(_rd_test_models "${PROJECT_SOURCE_DIR}/../python/tests/data")
+endif()
 target_compile_definitions(cpp_tests PRIVATE
   RD_PROJECT_VERSION="${PROJECT_VERSION}"
-  RD_PYTHON_TEST_DATA="${PROJECT_SOURCE_DIR}/../python/tests/data"
+  RD_PYTHON_TEST_DATA="${_rd_test_models}"
   RD_TEST_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/cases")
 target_compile_options(cpp_tests PRIVATE -Wall -Wextra -Wpedantic)
 

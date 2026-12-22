@@ -24,6 +24,14 @@ The C++ library returns the same detections in the same order as the Python libr
 three precisions: on the 1,035 RADIal test frames for T-FFTRadNet, and on the four CRUW test
 recordings (about 4,400 frames) for T-RODNet, also when a frame is missing from a recording.
 
+**If you received this folder in a release.** A release folder holds this folder as
+`library/cpp/`, the model as `bundle/`, the benchmark report that accepted the pair in
+`acceptance/`, and `RELEASE_NOTES.md` with the recommended settings. The folder builds on its own:
+it carries the bundle schema (`bundle_schema.json`) and the small test models
+(`tests/data/models/`). Read sections 2 to 4, and where a command names a bundle, pass the
+release's `bundle/` folder. The release is made with the Python tool `tools.release --library cpp`,
+described in the README of the Python library.
+
 **Where to read on.** To use the library in a program of your own, read sections 2 to 4. Section 5
 explains what happens inside. Section 6 is for work on the library itself, and section 7 lists the
 differences from the Python library.
@@ -643,7 +651,7 @@ The tests come in three groups:
 | Group | Needs | What it checks |
 |---|---|---|
 | `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Three further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder, and one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it. |
-| `gpu` | the GPU | Engine building and caching, and the detector on a small test model. |
+| `gpu` | the GPU | Engine building and caching, and the detector on a small test model. The small models are read from `tests/data/models/` in a release and from `../python/tests/data` in the repository. |
 | `data` | the bundles under `MODEL_ROOTDIR` and the reference files beside them | The post-processing on real network outputs, against values the Python library computed. The reference files are written by `uv run python -m tools.cpp.reference <bundle>` in `../python`. |
 
 Whether the whole library returns what the Python library returns, on all test frames and on the

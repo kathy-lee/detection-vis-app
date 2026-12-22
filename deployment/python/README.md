@@ -535,6 +535,34 @@ It first runs both test suites, and refuses to make a release when:
 - the report was made with `--limit`, so it covers only part of the test frames, or
 - no setting meets the accuracy tolerance.
 
+Only the rows of the Python library are read. Rows of the C++ library in the same report are
+neither needed nor judged.
+
+**Release the C++ library.** The same tool makes a release of the C++ library in `../cpp`, in a
+folder of its own:
+
+```bash
+uv run python -m tools.release BUNDLE --library cpp
+```
+
+The folder is named `radar_detector_cpp-<version>_<bundle>_<date>`. It holds the C++ source in
+`library/cpp/`, the bundle, the benchmark report and the release notes, and no wheel. The report is
+copied whole, so the rows of the Python library stand beside the C++ rows as the baseline of the
+speed comparison. `release.json` names the commit of the source and the versions of TensorRT, the
+CUDA runtime, the compiler and CMake it was built with.
+
+Only the C++ rows are judged, and the Python test suites are not run. Beyond the report checks
+above, the release is refused when:
+
+- the report has no measured C++ row for one of the bundle's TensorRT precisions (run the benchmark
+  with `--cpp-build`),
+- the C++ source has uncommitted changes, or
+- the source as packed does not configure, build and pass its unit tests. This compiles the
+  whole library in a temporary build folder and needs `DETECTION_SDK_ROOTDIR` in `.env`.
+
+A recommended C++ setting whose time inside the library is not below that of the same Python
+setting is listed under "Known limits" in the notes. Speed never blocks a release.
+
 ## 7. Tested environment
 
 The measurements in this README were made on one PC with the versions below, taken from `uv.lock`.
