@@ -2,7 +2,7 @@ find_package(Threads REQUIRED)
 
 # What the tools share, and what the tests check: reading the frames a tool
 # plays and writing the files of a run.
-add_library(rd_tools STATIC frame_reader.cpp run_files.cpp)
+add_library(rd_tools STATIC frame_reader.cpp replay_loop.cpp run_files.cpp)
 target_link_libraries(rd_tools PUBLIC radar_detector Threads::Threads)
 target_include_directories(rd_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(rd_tools SYSTEM PUBLIC "${RD_THIRD_PARTY}/nlohmann")
@@ -21,3 +21,4 @@ endfunction()
 
 rd_add_tool(cpp_build_engine build_engine.cpp)
 rd_add_tool(cpp_benchmark benchmark.cpp)
+rd_add_tool(cpp_replay replay.cpp)

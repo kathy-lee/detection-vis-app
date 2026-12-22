@@ -71,12 +71,13 @@ ctest --test-dir build --output-on-failure -L gpu     # needs the GPU
 ctest --test-dir build --output-on-failure -L data    # needs the bundles and their reference files
 ```
 
-The build gives the library `radar_detector` and three programs:
+The build gives the library `radar_detector` and four programs:
 
 | Program | Source | What it does |
 |---|---|---|
 | `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
 | `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
+| `build/tools/cpp_replay` | `tools/replay.cpp` | Plays one recording at the sensor's frame rate, as a live sensor would, and prints every result |
 | `build/tests/cpp_tests` | `tests/` | The tests |
 
 The programs are built only when this folder is the top-level project. A project that includes
@@ -322,6 +323,12 @@ flowchart TD
         NPY["npy.hpp<br/>reads and writes .npy files"]
     end
 
+    subgraph rp["cpp_replay"]
+        RP["replay.cpp<br/>main"]
+        RPO["replay_options.hpp<br/>reads the command line,<br/>picks rate and recording"]
+        RPL["replay_loop.cpp<br/>paces the frames, marks late ones,<br/>prints and logs the results"]
+    end
+
     PYF["Python: tools.cpp.frame_list<br/>writes frames.json"]
     PYB["Python: tools.benchmark, tools.cpp.compare<br/>score the results, compare with Python"]
     CACHE[("bundle/engine_cache")]
@@ -334,6 +341,10 @@ flowchart TD
     BM --> FR
     BM --> RF
     BM --> DETECTOR
+    RP --> RPO
+    RP --> RPL
+    RP --> FR
+    RP --> DETECTOR
     FR --> NPY
     RF --> NPY
     PYF --> FR
@@ -358,5 +369,39 @@ flowchart TD
   uv run python -m tools.cpp.compare <bundle> --cpp-build ../cpp/build --precision fp16
   ```
 
-  `frame_reader.cpp` and `run_files.cpp` are built as a small static library, `rd_tools`, so that
-  the tests can use them too.
+- **`cpp_replay <bundle> --frames <frames.json> [--recording <name>] [--fps F | --max-speed]
+  [--precision fp32] [--log <file>] [--limit N]`** plays one recording of the frame list at the
+  sensor's frame rate, to show whether the library keeps up with a live sensor. Frame number k is
+  handed to the detector no earlier than k / rate seconds after the start. A frame that starts
+  later than that, because the frames before it took too long, is marked `LATE`; no frame is
+  skipped. The tool prints one line per result and a summary at the end, and with `--log` writes
+  every result as one line of JSON (JavaScript Object Notation):
+
+  ```bash
+  # from ../python: write the frame list once
+  uv run python -m tools.cpp.frame_list <bundle>
+  # from this folder
+  build/tools/cpp_replay <bundle> --frames <bundle>_evaluation/cpp/frames.json --precision fp16
+  ```
+
+  ```text
+  recording 2019_04_09_BMS1001, 897 frames, 30.0 frames per second
+  frame 15 (delay 0)  1 det  read 0.5 wait 0.0 pre 0.0 inf 18.6 post 0.1 total 18.8 ms  r=4.5m az=-29.7° s=0.92
+  frame 16 (delay 0)  1 det  read 0.5 wait 0.0 pre 0.0 inf 18.6 post 0.1 total 18.7 ms  r=4.5m az=-29.7° s=0.94
+  ...
+  897 frames in, 882 results out, 0 frames late
+  ```
+
+  This is the T-RODNet stream bundle in FP16 on the RTX 3090. The first result is for frame 15,
+  because the network needs 16 frames before its first run; that is why 15 fewer results come out
+  than frames go in. Each line gives the time to read the frame from disk, the time the loop
+  waited for it, the library's three stages, their total, and up to three detections (range,
+  azimuth, score).
+
+  The rate is the one in the bundle (`temporal.frame_period_s`) unless `--fps` gives another. A
+  bundle without it, such as the T-FFTRadNet one, needs `--fps` (RADIal's radar delivers 5 frames
+  per second) or `--max-speed`. `replay.cpp` is also a longer example of a program that uses the
+  library.
+
+  `frame_reader.cpp`, `run_files.cpp` and `replay_loop.cpp` are built as a small static library,
+  `rd_tools`, so that the tests can use them too.
