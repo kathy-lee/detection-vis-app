@@ -22,6 +22,7 @@ add_executable(cpp_tests
   test_radial_module.cpp
   test_radial_reference.cpp
   test_run_files.cpp
+  test_sha256.cpp
   test_temporal_contract.cpp
   test_tensorrt_backend.cpp
   test_window_store.cpp)

@@ -135,6 +135,12 @@ An engine is TensorRT's compiled form of a model file for one GPU model. It is v
 model file, GPU model, TensorRT version and CUDA version it was built with. The cache is shared
 with the Python library: an engine built by one is used by the other.
 
+The checksums are SHA-256 (Secure Hash Algorithm, 256 bits) over every file listed in `bundle.json`
+and over the cached engine, several hundred megabytes in all. On a processor with the SHA
+instructions the library computes them with those instructions (about 2 GB per second on the
+workstation); on any other processor it uses PicoSHA2, which gives the same checksums about 14 times
+more slowly. The library asks the processor when it runs, so one build serves both.
+
 ### 4.2 One frame
 
 ```mermaid
