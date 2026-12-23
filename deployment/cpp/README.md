@@ -657,6 +657,33 @@ The tests come in three groups:
 Whether the whole library returns what the Python library returns, on all test frames and on the
 GPU, is checked by `tools.cpp.compare` (section 5.5).
 
+### 6.1 Try a release as a receiver would
+
+`tools/release_trial/run_trial.sh` takes a release folder and does what a receiver does with it. It
+copies the source and the bundle out of the release, builds the source as a shared library, runs
+the `unit` and `gpu` tests, installs the library, builds `example.cpp` as a project of its own
+against the installed library, builds one engine with `cpp_build_engine`, and runs the example and
+`cpp_benchmark` on the bundle. The release folder is only read; everything is written to an output
+folder.
+
+It can be run in two ways, with the same steps:
+
+- **Directly**, on a PC that has the compiler, CMake, Ninja and the SDK. `FRAME_LIST` is a frame
+  list as `cpp_benchmark` takes it, and `OUT` a new folder:
+
+  ```bash
+  bash tools/release_trial/run_trial.sh "$RELEASE" "$FRAME_LIST" "$OUT"
+  ```
+
+- **In a container** made from `tools/release_trial/Dockerfile`, which holds only g++, CMake and
+  Ninja. The container sees the GPU, the release folder, the SDK folder and the frames, and nothing
+  else of the PC, so a pass shows that section 2 lists everything that is needed. The two commands,
+  `docker build` and `docker run`, are at the top of `run_trial.sh`. This way needs Docker with the
+  NVIDIA Container Toolkit.
+
+The engine precision (default fp16) and the number of frames played (default 100) are set with the
+environment variables `PRECISION` and `LIMIT`.
+
 ## 7. Differences from the Python library
 
 Both libraries read the same bundles, share the engine cache and return the same detections. They
