@@ -157,6 +157,10 @@ Bundle Bundle::load(const std::filesystem::path& folder) {
     data->dataset = raw.at("dataset").get<std::string>();
     data->class_names = raw.at("outputs").at("classes").get<std::vector<std::string>>();
     data->temporal = detail::contract_from(raw.contains("temporal") ? &raw.at("temporal") : nullptr);
+    const json& input = raw.at("input");
+    data->input_shape = input.at("shape").get<std::vector<std::int64_t>>();
+    data->input_dtype = input.at("dtype").get<std::string>();
+    data->input_layout = input.at("layout").get<std::string>();
     data->raw = std::move(raw);
     return Bundle(std::move(data));
 }
@@ -179,6 +183,18 @@ const std::vector<std::string>& Bundle::class_names() const {
 
 const TemporalContract& Bundle::temporal() const {
     return data_->temporal;
+}
+
+const std::vector<std::int64_t>& Bundle::input_shape() const {
+    return data_->input_shape;
+}
+
+const std::string& Bundle::input_dtype() const {
+    return data_->input_dtype;
+}
+
+const std::string& Bundle::input_layout() const {
+    return data_->input_layout;
 }
 
 std::filesystem::path Bundle::path(std::string_view file) const {

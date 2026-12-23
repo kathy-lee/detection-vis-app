@@ -57,6 +57,14 @@ public:
     const std::vector<std::string>& class_names() const;
     const TemporalContract& temporal() const;
 
+    // What one frame handed to detect() must be: the sizes of its axes, the
+    // type of its values as NumPy names it ("complex64", "float32"), and what
+    // the axes mean ("range,doppler,receiver"). The bytes are in row-major order:
+    // the last axis changes fastest.
+    const std::vector<std::int64_t>& input_shape() const;
+    const std::string& input_dtype() const;
+    const std::string& input_layout() const;
+
     // The path of a file of the bundle.
     std::filesystem::path path(std::string_view file) const;
 

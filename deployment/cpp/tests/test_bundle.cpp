@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <clocale>
+#include <cstdint>
 #include <filesystem>
 #include <locale>
 #include <stdexcept>
@@ -52,6 +53,14 @@ TEST_CASE("loads a valid bundle") {
     CHECK(bundle.folder() == dir.path());
     CHECK(bundle.path("model.onnx") == dir.path() / "model.onnx");
     CHECK(bundle.data().raw["input"]["dtype"] == "complex64");
+}
+
+TEST_CASE("a bundle tells what a frame must look like") {
+    TempDir dir;
+    const Bundle bundle = Bundle::load(make_bundle(dir.path()));
+    CHECK(bundle.input_shape() == std::vector<std::int64_t>{512, 256, 16});
+    CHECK(bundle.input_dtype() == "complex64");
+    CHECK(bundle.input_layout() == "range,doppler,receiver");
 }
 
 TEST_CASE("a missing bundle.json is named") {

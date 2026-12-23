@@ -16,6 +16,9 @@ struct BundleData {
     std::string dataset;
     std::vector<std::string> class_names;
     TemporalContract temporal;
+    std::vector<std::int64_t> input_shape;
+    std::string input_dtype;
+    std::string input_layout;
     nlohmann::json raw;  // the whole of bundle.json
 };
 
