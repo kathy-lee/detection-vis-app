@@ -440,10 +440,11 @@ def check_packed_source(source: Path, run_command=run_command) -> dict:
             "cmake": cmake.group(1) if cmake else None}
 
 
-def previous_release(out_root: Path, bundle, library: str = "python") -> dict | None:
-    """The newest earlier release of the same library and bundle. Records without a library are
-    Python releases; legacy records identify single-frame bundles by training run alone."""
-    records = []
+def previous_release_folder(out_root: Path, bundle, library: str = "python") -> tuple[dict, Path] | None:
+    """The record and the folder of the newest earlier release of the same library and bundle.
+    Records without a library are Python releases; legacy records identify single-frame bundles
+    by training run alone."""
+    found = []
     for path in Path(out_root).glob("*/release.json"):
         record = json.loads(path.read_text())
         if record.get("library", "python") != library:
@@ -453,8 +454,24 @@ def previous_release(out_root: Path, bundle, library: str = "python") -> dict | 
         else:
             matches = "temporal" not in bundle.raw and record.get("training_run") == bundle.provenance["training_run"]
         if matches:
-            records.append(record)
-    return max(records, key=lambda r: r["date"]) if records else None
+            found.append((record, path.parent))
+    return max(found, key=lambda entry: entry[0]["date"]) if found else None
+
+
+def previous_release(out_root: Path, bundle, library: str = "python") -> dict | None:
+    """The record of the newest earlier release of the same library and bundle."""
+    found = previous_release_folder(out_root, bundle, library)
+    return found[0] if found else None
+
+
+def source_differences(released: Path, files: dict[str, Path]) -> list[str]:
+    """The files that differ between the C++ source packed in an earlier release and the source
+    about to be packed: changed, added or removed."""
+    released = Path(released)
+    earlier = {str(p.relative_to(released)) for p in released.rglob("*") if p.is_file()}
+    return sorted(name for name in earlier | set(files)
+                  if name not in earlier or name not in files
+                  or (released / name).read_bytes() != files[name].read_bytes())
 
 
 def _pack_wheel(library_dir: Path) -> None:
@@ -510,7 +527,14 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True, libr
     prefix = "radar_detector_cpp" if cpp else "radar_detector"
     name = f"{prefix}-{version}_{bundle.folder.name}_{now:%Y-%m-%d_%H-%M-%S}"
     out_root.mkdir(parents=True, exist_ok=True)
-    previous = previous_release(out_root, bundle, library)
+    previous, previous_folder = previous_release_folder(out_root, bundle, library) or (None, None)
+    if cpp and previous and previous["library_version"] == version:
+        # One version number names one source: two releases of it must pack the same files.
+        differing = source_differences(previous_folder / "library" / "cpp", source_files)
+        if differing:
+            raise SystemExit(f"release refused: release {previous_folder.name} has the same version {version} "
+                             "but other source:\n  " + "\n  ".join(differing) + "\nGive the changed library a new "
+                             "version number, or delete that release if it was never delivered.")
     # everything goes into a temporary folder, renamed at the end, so a failure leaves no release
     tmp = out_root / f"{name}.tmp-{os.getpid()}"
     try:

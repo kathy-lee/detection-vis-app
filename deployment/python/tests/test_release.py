@@ -70,7 +70,7 @@ def stream_bundle(bundle_dir):
 
 def write_report(tmp_path, report):
     folder = tmp_path / "report"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     (folder / "report.json").write_text(json.dumps(report))
     (folder / "report.md").write_text("# Benchmark\n")
     return folder / "report.json"
@@ -462,6 +462,53 @@ def test_cpp_release_refused_when_the_report_measured_another_version(bundle_dir
     with pytest.raises(SystemExit, match=r"C\+\+ library 0\.0\.9.*packs 0\.1\.0.*--cpp-build"):
         cpp_release(bundle_dir, tmp_path, python_rows() + earlier)
     assert nothing_released(tmp_path)
+
+
+def released_earlier(bundle_dir, tmp_path):
+    """A C++ release, moved aside so that the next one, made within the same second, gets a
+    folder of its own."""
+    return cpp_release(bundle_dir, tmp_path).rename(tmp_path / "releases" / "earlier")
+
+
+def test_cpp_release_refused_when_the_same_version_has_other_source(bundle_dir, tmp_path, cpp_side_effects):
+    released_earlier(bundle_dir, tmp_path)
+    (cpp_side_effects / "src" / "detector.cpp").write_text("changed")
+    with pytest.raises(SystemExit, match=r"(?s)release earlier has the same version 0\.1\.0 but other source"
+                                         r".*src/detector\.cpp.*new version number.*delete that release"):
+        cpp_release(bundle_dir, tmp_path)
+    assert [p.name for p in (tmp_path / "releases").iterdir()] == ["earlier"]
+
+
+def test_cpp_release_refused_when_the_same_version_has_another_set_of_files(bundle_dir, tmp_path, cpp_side_effects,
+                                                                            monkeypatch):
+    released_earlier(bundle_dir, tmp_path)
+    (cpp_side_effects / "src" / "added.cpp").write_text("")
+    _, files = release.cpp_source()
+    files = {name: path for name, path in files.items() if name != "src/detector.cpp"}
+    files["src/added.cpp"] = cpp_side_effects / "src" / "added.cpp"
+    monkeypatch.setattr(release, "cpp_source", lambda: (COMMIT, files))
+    with pytest.raises(SystemExit, match=r"(?s)other source.*src/added\.cpp.*src/detector\.cpp"):
+        cpp_release(bundle_dir, tmp_path)
+    assert [p.name for p in (tmp_path / "releases").iterdir()] == ["earlier"]
+
+
+def test_cpp_release_of_the_same_version_and_source_is_made_again(bundle_dir, tmp_path, cpp_side_effects,
+                                                                   monkeypatch):
+    """A later commit that leaves the packed files alone is the same source."""
+    released_earlier(bundle_dir, tmp_path)
+    _, files = release.cpp_source()
+    monkeypatch.setattr(release, "cpp_source", lambda: ("f" * 40, files))
+    notes = (cpp_release(bundle_dir, tmp_path) / "RELEASE_NOTES.md").read_text()
+    assert "- library: unchanged (0.1.0)" in notes
+
+
+def test_cpp_release_of_a_new_version_may_have_other_source(bundle_dir, tmp_path, cpp_side_effects, monkeypatch):
+    released_earlier(bundle_dir, tmp_path)
+    (cpp_side_effects / "src" / "detector.cpp").write_text("changed")
+    monkeypatch.setattr(release, "cpp_version", lambda: "0.1.1")
+    rows = python_rows() + [dict(r, library_version="0.1.1") for r in cpp_rows()]
+    notes = (cpp_release(bundle_dir, tmp_path, rows) / "RELEASE_NOTES.md").read_text()
+    assert "- library: 0.1.0 → 0.1.1" in notes
 
 
 def test_cpp_release_needs_a_row_for_every_tensorrt_precision(bundle_dir):
