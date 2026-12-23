@@ -33,8 +33,8 @@ release's `bundle/` folder. The release is made with the Python tool `tools.rele
 described in the README of the Python library.
 
 **Where to read on.** To use the library in a program of your own, read sections 2 to 4. Section 5
-explains what happens inside. Section 6 is for work on the library itself, and section 7 lists the
-differences from the Python library.
+explains what happens inside. Section 6 is for work on the library itself, section 7 tries a whole
+release as its receiver would, and section 8 lists the differences from the Python library.
 
 ## 2. What is needed
 
@@ -171,6 +171,10 @@ search path, which serves both.
 
 ## 4. Use the library
 
+Sections 4.1 to 4.3 follow one call from start to end: an example, what you pass in and what you
+get back. Sections 4.4 to 4.6 cover what a real program needs in addition: what to do between
+recordings and at missing frames, how to handle errors, and an optional way to save time per frame.
+
 ### 4.1 First example
 
 ```cpp
@@ -265,7 +269,7 @@ Each `Detection`:
 `detector.last_call()` gives the three stage times of the last `detect()` call, and
 `detector.load_seconds()` how long creating the detector took.
 
-### 4.4 Recordings and gaps
+### 4.4 Between recordings and at missing frames: `flush()` and `reset()`
 
 Between two recordings, call one of these, so that no window joins frames from both:
 
@@ -284,7 +288,7 @@ Timestamps must be in seconds. In milliseconds every frame looks like a gap, so 
 fills and no results come. Without counters or usable timestamps, call `flush()` or `reset()`
 yourself where frames are missing.
 
-### 4.5 Errors, threads and logging
+### 4.5 Handling errors, threads and logging
 
 The library reports problems by exceptions. All four derive from `radar_detector::Error`, which
 derives from `std::runtime_error`:
@@ -397,16 +401,16 @@ flowchart TD
     F["detect(frame, info)"] --> K{"right size,<br/>no NaN or infinite values?"}
     K -- no --> E1["InputError,<br/>the next frame counts as a gap"]
     K -- yes --> G{"frames missing<br/>before this one?"}
-    G -- yes --> FL["return the pending results marked partial,<br/>start the window again"]
+    G -- yes --> FL["keep the results still pending, marked partial,<br/>for this call's return; start the window again"]
     FL --> P
     G -- no --> P["module.preprocess into the window store"]
     P --> C{"does a window<br/>end on this frame?"}
-    C -- "no (still filling,<br/>or between strides)" --> N["return nothing new"]
+    C -- "no (still filling,<br/>or between strides)" --> N["return what a gap left pending,<br/>otherwise nothing"]
     C -- yes --> A["window store writes the window<br/>into the network input"]
     A --> I["backend.run<br/>the whole window, one call"]
     I --> AL["aligner: spread the outputs onto their frames,<br/>combine overlapping predictions"]
     AL --> Q["module.postprocess<br/>for each frame that is final now"]
-    Q --> D["return the results,<br/>each naming its frame"]
+    Q --> D["return the results, after any a gap left pending,<br/>each naming its frame"]
 ```
 
 Example: with `window` 4 and `stride` 2, the network runs on frames 0–3, then 2–5, then 4–7.
@@ -426,9 +430,9 @@ car), and `module.postprocess` does this for each frame:
 2. per class, remove peaks too close to a stronger one (object location similarity);
 3. keep the 20 strongest over all classes.
 
-### 5.4 The files in src/
+### 5.4 The files in src/ and how they use each other
 
-An arrow means "uses".
+A solid arrow means "uses". A dotted arrow means "implements what the public headers declare".
 
 ```mermaid
 flowchart TD
@@ -477,7 +481,9 @@ flowchart TD
         LOG["logging.cpp, log.hpp<br/>messages"]
     end
 
-    H --> DET
+    DET -. implements .-> H
+    BUN -. implements .-> H
+    LOG -. implements .-> H
     DET --> BUN
     DET --> REG
     DET --> TRT
@@ -493,6 +499,9 @@ flowchart TD
     PIP --> GAP
     PIP --> STO
     PIP --> ALI
+    PIP --> LOG
+    ALI --> MOD
+    MOD --> BAC
     REG --> RAD
     REG --> CRU
     CRU --> MOD
@@ -517,7 +526,9 @@ The two interfaces keep the parts apart:
 `pipeline.cpp` knows only these two interfaces. The tests therefore run the whole path of a frame
 with a small made-up backend, without a GPU.
 
-### 5.5 The files in tools/
+### 5.5 The files in tools/ and how they use each other
+
+An arrow means "uses", or for the two stores "reads" or "writes".
 
 ```mermaid
 flowchart TD
@@ -534,9 +545,16 @@ flowchart TD
     subgraph bm["cpp_benchmark"]
         BM["benchmark.cpp<br/>main"]
         BMO["benchmark_options.hpp<br/>reads the command line"]
+    end
+
+    subgraph shared["shared by the tools"]
         FR["frame_reader.cpp<br/>frame list, reads frames<br/>ahead on a second thread"]
         RF["run_files.cpp<br/>writes run.json and the<br/>results per recording"]
         NPY["npy.hpp<br/>reads and writes .npy files"]
+    end
+
+    subgraph ex["cpp_example"]
+        EX["example.cpp<br/>main"]
     end
 
     subgraph rp["cpp_replay"]
@@ -561,6 +579,10 @@ flowchart TD
     RP --> RPL
     RP --> FR
     RP --> DETECTOR
+    RPO --> BMO
+    RPO --> FR
+    EX --> NPY
+    EX --> DETECTOR
     FR --> NPY
     RF --> NPY
     PYF --> FR
@@ -665,7 +687,11 @@ The tests come in three groups:
 Whether the whole library returns what the Python library returns, on all test frames and on the
 GPU, is checked by `tools.cpp.compare` (section 5.5).
 
-### 6.1 Try a release as a receiver would
+## 7. Try a release as a receiver would
+
+This section is for someone who has made a release and wants to try it before it is delivered, and
+for a receiver who wants to try a delivery on their own PC. It works on a release folder, not on
+the repository; the script is part of every release, in `library/cpp/tools/release_trial/`.
 
 `tools/release_trial/run_trial.sh` takes a release folder and does what a receiver does with it. It
 copies the source and the bundle out of the release, builds the source as a shared library, runs
@@ -710,7 +736,7 @@ uv run python -m tools.cpp.compare "$OUT/bundle" --existing-cpp-results "$OUT/ru
 `--existing-cpp-results` makes the tool read the results the trial wrote, where `--cpp-build` would
 run the C++ library itself. `--precision` and `--limit` must be those of the trial.
 
-## 7. Differences from the Python library
+## 8. Differences from the Python library
 
 Both libraries read the same bundles, share the engine cache and return the same detections. They
 differ in this:
