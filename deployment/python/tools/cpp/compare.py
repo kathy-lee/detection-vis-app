@@ -2,6 +2,11 @@
 
     uv run python -m tools.cpp.compare BUNDLE --cpp-build ../cpp/build [--precision fp32] [--limit N]
                                        [--drop-frame PLACE]
+    uv run python -m tools.cpp.compare BUNDLE --existing-cpp-results FOLDER [--precision fp32] [--limit N]
+
+The second form runs only the Python library and compares it with results the C++ library has
+already written to FOLDER, the --out folder of cpp_benchmark: for a run made elsewhere, such as
+a release trial in a container. --precision and --limit must be those of that run.
 
 Both libraries run the bundle's TensorRT engine over the same frames in the same order; the
 engine must exist (python -m tools.build_engine). Compared per frame: which frame a result
@@ -177,10 +182,34 @@ def run_cpp(bundle_folder, cpp_build, precision: str, limit: int | None, drop_fr
         return load_run(out)[1]
 
 
-def main():
+def existing_cpp_results(folder, precision: str, limit: int | None) -> dict:
+    """The results cpp_benchmark wrote to `folder` earlier. Refused unless they were made with
+    this precision over these frames: the Python library is run to match what is asked here."""
+    from tools.cpp.results import load_run
+    folder = Path(folder)
+    if not (folder / "run.json").is_file():
+        raise SystemExit(f"{folder} holds no results of the C++ library: run.json is missing")
+    run, results = load_run(folder)
+    if run["precision"] != precision:
+        raise SystemExit(f"the results in {folder} were made with {run['precision']}, not with --precision "
+                         f"{precision}; give --precision {run['precision']}")
+    made_with = run["options"].get("limit")
+    if made_with != limit:
+        raise SystemExit(f"the results in {folder} were made " +
+                         (f"with --limit {made_with}; give --limit {made_with}" if made_with
+                          else "over all test frames; run again without --limit"))
+    return results
+
+
+def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("bundle", type=Path)
-    parser.add_argument("--cpp-build", required=True, type=Path, help="build folder of deployment/cpp")
+    cpp = parser.add_mutually_exclusive_group(required=True)
+    cpp.add_argument("--cpp-build", type=Path,
+                     help="build folder of deployment/cpp; the C++ library is run from it")
+    cpp.add_argument("--existing-cpp-results", type=Path, metavar="FOLDER",
+                     help="compare results the C++ library has already written to this folder (the --out "
+                          "folder of cpp_benchmark), instead of running it from --cpp-build")
     parser.add_argument("--precision", default="fp32")
     parser.add_argument("--limit", type=int, help="only the first N test frames")
     parser.add_argument("--drop-frame", type=int, metavar="PLACE",
@@ -188,14 +217,25 @@ def main():
                              "both libraries meet a gap there")
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--show", type=int, default=20, help="how many differences to print (default 20)")
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
+    if args.existing_cpp_results and args.drop_frame is not None:
+        # existing results were made from the whole list, so Python must not leave a frame out
+        parser.error("--drop-frame needs --cpp-build: the C++ library must run without the same frame")
+    return args
+
+
+def main():
+    args = parse_arguments()
 
     from radar_detector.bundle import load_bundle
     bundle = load_bundle(args.bundle)
     post = bundle.postprocessing
     nms = ({"score_threshold": post["score_threshold"], "nms_iou": post["nms_iou"]}
            if bundle.network == "T_FFTRadNet" else None)
-    cpp = run_cpp(bundle.folder, args.cpp_build, args.precision, args.limit, args.drop_frame)
+    if args.existing_cpp_results:
+        cpp = existing_cpp_results(args.existing_cpp_results, args.precision, args.limit)
+    else:
+        cpp = run_cpp(bundle.folder, args.cpp_build, args.precision, args.limit, args.drop_frame)
     python = run_python(bundle.folder, args.precision, args.limit, args.drop_frame)
     differences = compare(python, cpp, args.tolerance)
     results = sum(len(rs) for rs in python.values())

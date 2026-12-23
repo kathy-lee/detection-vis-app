@@ -220,6 +220,63 @@ def test_python_is_fed_the_same_frames_as_the_shortened_list():
         assert fed == ids_of(without_frame(listed, place))
 
 
+def one_result_run(folder, **run):
+    from tests.cpp_run_folder import entry, frame_times, write_run
+    return write_run(folder, {"day": [entry(3, emitted_at=0)]}, [frame_times()], **run)
+
+
+def test_existing_cpp_results_are_read_from_their_folder(tmp_path):
+    from tools.cpp.compare import existing_cpp_results
+    results = existing_cpp_results(one_result_run(tmp_path / "run"), "fp32", None)
+    assert [r.frame_id for r in results["day"]] == [3]
+
+
+@pytest.mark.parametrize("made_with, asked, said", [(100, None, "--limit 100"), (100, 50, "--limit 100"),
+                                                    (None, 50, "without --limit")])
+def test_existing_cpp_results_over_other_frames_are_refused(tmp_path, made_with, asked, said):
+    """Python must play the same frames, or every frame only one side played shows as a difference."""
+    from tools.cpp.compare import existing_cpp_results
+    options = {"backend": "tensorrt", "limit": made_with}
+    with pytest.raises(SystemExit, match=said):
+        existing_cpp_results(one_result_run(tmp_path / "run", options=options), "fp32", asked)
+
+
+def test_existing_cpp_results_of_another_precision_are_refused(tmp_path):
+    """Comparing an fp16 run with Python's fp32 results would report differences that are none."""
+    from tools.cpp.compare import existing_cpp_results
+    with pytest.raises(SystemExit, match="fp16.*--precision fp32"):
+        existing_cpp_results(one_result_run(tmp_path / "run", precision="fp16"), "fp32", None)
+
+
+def test_a_folder_without_cpp_results_is_refused_and_not_created(tmp_path):
+    from tools.cpp.compare import existing_cpp_results
+    with pytest.raises(SystemExit, match="run.json"):
+        existing_cpp_results(tmp_path / "nothing", "fp32", None)
+    assert not (tmp_path / "nothing").exists()
+
+
+def test_the_command_line_names_the_folder_of_existing_cpp_results():
+    from pathlib import Path
+
+    from tools.cpp.compare import parse_arguments
+    args = parse_arguments(["bundle", "--existing-cpp-results", "trial/run"])
+    assert args.existing_cpp_results == Path("trial/run") and args.cpp_build is None
+    assert parse_arguments(["bundle", "--cpp-build", "build"]).existing_cpp_results is None
+
+
+@pytest.mark.parametrize("arguments, said", [
+    ([], "one of the arguments --cpp-build --existing-cpp-results is required"),
+    (["--cpp-build", "build", "--existing-cpp-results", "run"], "not allowed with"),
+    # the existing results were made without leaving a frame out, so Python must not leave one out
+    (["--existing-cpp-results", "run", "--drop-frame", "3"], "--drop-frame needs --cpp-build"),
+])
+def test_the_command_line_takes_one_source_of_cpp_results(arguments, said, capsys):
+    from tools.cpp.compare import parse_arguments
+    with pytest.raises(SystemExit):
+        parse_arguments(["bundle", *arguments])
+    assert said in capsys.readouterr().err
+
+
 def test_without_a_place_every_frame_is_fed():
     import itertools
 
