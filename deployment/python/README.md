@@ -556,6 +556,9 @@ above, the release is refused when:
 
 - the report has no measured C++ row for one of the bundle's TensorRT precisions (run the benchmark
   with `--cpp-build`),
+- the report's C++ rows were measured with another version of the C++ library than the source
+  now holds (a change in the library's behaviour gets a new version number, and then a new
+  benchmark),
 - the C++ source has uncommitted changes, or
 - the source as packed does not configure, build and pass its unit tests. This compiles the
   whole library in a temporary build folder and needs `DETECTION_SDK_ROOTDIR` in `.env`.

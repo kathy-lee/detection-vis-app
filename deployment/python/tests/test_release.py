@@ -456,6 +456,14 @@ def test_cpp_release_refused_without_cpp_rows(bundle_dir, tmp_path, cpp_side_eff
     assert nothing_released(tmp_path)
 
 
+def test_cpp_release_refused_when_the_report_measured_another_version(bundle_dir, tmp_path, cpp_side_effects):
+    """The report must describe the source that is packed: the source says 0.1.0."""
+    earlier = [dict(r, library_version="0.0.9") for r in cpp_rows()]
+    with pytest.raises(SystemExit, match=r"C\+\+ library 0\.0\.9.*packs 0\.1\.0.*--cpp-build"):
+        cpp_release(bundle_dir, tmp_path, python_rows() + earlier)
+    assert nothing_released(tmp_path)
+
+
 def test_cpp_release_needs_a_row_for_every_tensorrt_precision(bundle_dir):
     bundle = load_bundle(bundle_dir)
     only_fp32 = report_for(bundle, python_rows() + cpp_rows()[:1])

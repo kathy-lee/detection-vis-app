@@ -495,6 +495,11 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True, libr
     cpp = library == "cpp"
     if cpp:
         version = cpp_version()
+        # The report must describe the library that is packed, not an earlier one.
+        measured = sorted({str(row.get("library_version")) for row in rows_of(report, "cpp")} - {version})
+        if measured:
+            raise SystemExit(f"release refused: the report measured C++ library {', '.join(measured)}, this "
+                             f"release packs {version}; benchmark this bundle again with --cpp-build")
         commit, source_files = cpp_source()
     else:
         if run_tests and run_test_suites() != 0:
