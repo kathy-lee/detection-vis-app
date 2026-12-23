@@ -43,7 +43,7 @@ The library is delivered as source code and built with CMake on the PC that runs
 | Needed | Tested with |
 |---|---|
 | Linux on x86_64 | glibc 2.39 |
-| An NVIDIA GPU and driver of branch 580 or later | GeForce RTX 3090, driver 580.178.04 |
+| An NVIDIA GPU and driver of branch 580 or later | GeForce RTX 3090, drivers 580.178.04 and 580.196.11 |
 | A C++20 compiler | g++ 13.3 |
 | CMake 3.24 or newer, and Ninja or Make | CMake 3.28.3 with Ninja |
 | TensorRT 11 with its C++ headers | 11.5.0.63 |
@@ -144,6 +144,8 @@ add_subdirectory(<path to this folder> radar_detector)
 target_link_libraries(my_program PRIVATE radar_detector::radar_detector)
 ```
 
+The library then takes the build type of your project. Built on its own, it defaults to `Release`.
+
 ### 3.3 Where your program finds TensorRT and CUDA when it runs
 
 TensorRT and the CUDA runtime are shared libraries (`libnvinfer.so`, `libnvonnxparser.so`,
@@ -204,7 +206,7 @@ TensorRT or CUDA.
 |---|---|
 | `detector.hpp` | `Detector` and its `Options` |
 | `types.hpp` | `Result`, `Detection`, `Map`, `Candidates`, `FrameInfo`, `DetectOptions`, `StageTimes` |
-| `bundle.hpp` | `Bundle`: what `bundle.json` says |
+| `bundle.hpp` | `Bundle`: what `bundle.json` says, for example the class names, and the shape and value type a frame must have (`input_shape()`, `input_dtype()`, `input_layout()`) |
 | `errors.hpp` | `BundleError`, `InputError`, `BackendError`, `EngineError` |
 | `logging.hpp` | Where the library's messages go |
 | `version.hpp` | The version string |
@@ -291,11 +293,16 @@ derives from `std::runtime_error`:
 |---|---|
 | `BundleError` | The bundle folder is missing or damaged, a file was changed, or the bundle asks for something this library does not support. |
 | `InputError` | A frame of the wrong size, or with NaN (not a number) or infinite values. |
-| `BackendError` | The network could not be loaded or run, an unknown precision, or NaN or infinite values in the network's output. |
-| `EngineError` | No usable TensorRT engine: none is cached and building was not allowed, or the build failed. |
+| `BackendError` | The network cannot run as asked (an unknown precision, or the bundle has no model file for it), or NaN or infinite values in the network's output. |
+| `EngineError` | No usable TensorRT engine: none is cached and building was not allowed, or the build failed. Also a failure of CUDA or TensorRT while loading or running the network. |
 
 After an `InputError` or a `BackendError` from `detect()` the detector stays usable. For a window
 model the refused or failed frame counts as a gap.
+
+`detect()` can also throw an `EngineError`, when CUDA or TensorRT fails while the network runs, for
+example because the GPU stopped responding. The frame counts as a gap in the same way, but such a
+failure seldom goes away with the next frame. A program that skips bad frames should therefore
+catch `InputError` and `BackendError` for the frame, and treat `EngineError` as a reason to stop.
 
 **One Detector per thread.** A detector reuses its buffers for every frame, so it must not be
 called from two threads at once. For parallel use, create one detector per thread.
@@ -364,7 +371,8 @@ flowchart TD
     Q --> D["return the results<br/>(one for a single-frame model)"]
 ```
 
-The detector stays usable after an `InputError` or a `BackendError`. `last_call()` gives the times
+The detector stays usable after an `InputError` or a `BackendError`. If CUDA or TensorRT fails in
+`backend.run`, the call ends with an `EngineError` (section 4.5). `last_call()` gives the times
 of the three stages: preprocess (with the check), inference, postprocess.
 
 For T-FFTRadNet on RADIal, `module.postprocess` does this:
@@ -650,7 +658,7 @@ The tests come in three groups:
 
 | Group | Needs | What it checks |
 |---|---|---|
-| `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Three further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder, and one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it. |
+| `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Four further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder; one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it; and one that a project which includes the library with `add_subdirectory` (`tests/including_project/`) keeps its own build type. |
 | `gpu` | the GPU | Engine building and caching, and the detector on a small test model. The small models are read from `tests/data/models/` in a release and from `../python/tests/data` in the repository. |
 | `data` | the bundles under `MODEL_ROOTDIR` and the reference files beside them | The post-processing on real network outputs, against values the Python library computed. The reference files are written by `uv run python -m tools.cpp.reference <bundle>` in `../python`. |
 
@@ -683,6 +691,24 @@ It can be run in two ways, with the same steps:
 
 The engine precision (default fp16) and the number of frames played (default 100) are set with the
 environment variables `PRECISION` and `LIMIT`.
+
+A test that lacks what it needs passes without running and says "skipped:". The script lists those
+lines, and stops if a GPU test did not run. Where the German locale is not installed, as in
+the container's image, the two tests of the German number format appear in that list.
+
+**Comparing the trial's results with the Python library** is a separate step, outside the
+container. The Python library must run the engine the trial built, so it is pointed at the trial's
+copy of the bundle. That copy needs the bundle's evaluation folder beside it, under the name
+`bundle_evaluation`:
+
+```bash
+# from ../python
+ln -s <the bundle's folder>_evaluation "$OUT/bundle_evaluation"
+uv run python -m tools.cpp.compare "$OUT/bundle" --existing-cpp-results "$OUT/run" --precision fp16 --limit 100
+```
+
+`--existing-cpp-results` makes the tool read the results the trial wrote, where `--cpp-build` would
+run the C++ library itself. `--precision` and `--limit` must be those of the trial.
 
 ## 7. Differences from the Python library
 

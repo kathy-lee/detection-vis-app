@@ -1,7 +1,13 @@
 #include <doctest/doctest.h>
 
+#include <sys/wait.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -344,6 +350,32 @@ TEST_CASE("the replay rate comes from the command line, else from the bundle") {
         message_of<std::invalid_argument>([&] { replay_rate(with({}), std::nullopt); });
     CHECK(contains(refused, "--fps"));
     CHECK(contains(refused, "--max-speed"));
+}
+
+// Loading a model can mean building its engine, which takes about a minute,
+// so a command line that cannot work must be refused before that.
+TEST_CASE("the replay program asks for the rate before it loads the model") {
+    rd_test::TempDir dir;
+    const std::filesystem::path bundle = dir.path() / "bundle";
+    std::filesystem::create_directories(bundle);
+    rd_test::make_bundle(bundle);  // a single-frame bundle: no frame period
+    const std::filesystem::path frames = dir.path() / "frames.json";
+    rd_test::write_bytes(frames, R"({"recordings": [{"name": "day", "frames": [)"
+                                 R"({"path": "d0.npy", "frame_id": 0, "seq": 0}]}]})");
+    const std::filesystem::path said = dir.path() / "said.txt";
+
+    const std::string command = std::string("\"") + RD_REPLAY_PROGRAM + "\" \"" + bundle.string() +
+                                "\" --frames \"" + frames.string() + "\" > \"" + said.string() +
+                                "\" 2>&1";
+    const int status = std::system(command.c_str());
+    std::ifstream in(said);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CAPTURE(text);
+
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 2);
+    CHECK(contains(text, "--fps"));
+    CHECK_FALSE(std::filesystem::exists(bundle / "engine_cache"));
 }
 
 TEST_CASE("replay plays the first recording unless one is named") {

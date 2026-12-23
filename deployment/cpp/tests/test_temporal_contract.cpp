@@ -162,6 +162,11 @@ TEST_CASE("bad blocks refused") {
         {{{"covers", {3, 3}}}, "covers"},
         {{{"combine", "median"}}, "combine"},
         {{{"fill", "zeros"}}, "fill"},
+        // Numbers past the range of an int must not wrap into valid ones:
+        // 2^32 would become 0, 2^32 + 16 would become 16.
+        {{{"stride", 4294967296}}, "stride"},
+        {{{"window", 4294967312}}, "window"},
+        {{{"covers", {4294967296}}}, "covers"},
     };
     for (const Case& bad : cases) {
         CAPTURE(bad.change.dump());

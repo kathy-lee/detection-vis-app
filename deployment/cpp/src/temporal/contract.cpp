@@ -1,6 +1,8 @@
 #include "temporal/contract.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <string>
@@ -29,6 +31,26 @@ bool TemporalContract::call_ends_on(std::int64_t index) const {
     return index >= first && (index - first) % stride == 0;
 }
 
+namespace {
+
+// A whole number of the block as an int. bundle.json may hold any integer,
+// and one past the range of int would silently turn into another number,
+// possibly a valid one.
+int int_of(const nlohmann::json& value, const std::string& name) {
+    const bool fits =
+        value.is_number_unsigned()
+            ? value.get<std::uint64_t>() <=
+                  static_cast<std::uint64_t>(std::numeric_limits<int>::max())
+            : value.get<std::int64_t>() >= std::numeric_limits<int>::min() &&
+                  value.get<std::int64_t>() <= std::numeric_limits<int>::max();
+    if (!fits) {
+        throw BundleError("temporal: " + name + " " + value.dump() + " is out of range");
+    }
+    return value.get<int>();
+}
+
+}  // namespace
+
 namespace detail {
 
 TemporalContract contract_from(const nlohmann::json* block) {
@@ -36,8 +58,8 @@ TemporalContract contract_from(const nlohmann::json* block) {
         return {};
     }
     const nlohmann::json& data = *block;
-    const int window = data.at("window").get<int>();
-    const int stride = data.at("stride").get<int>();
+    const int window = int_of(data.at("window"), "window");
+    const int stride = int_of(data.at("stride"), "stride");
     const std::string given_covers = data.at("covers").dump();
     const std::string numbers = "stride " + std::to_string(stride) + " and covers " + given_covers;
 
@@ -52,7 +74,9 @@ TemporalContract contract_from(const nlohmann::json* block) {
         covers.resize(static_cast<std::size_t>(window));
         std::iota(covers.begin(), covers.end(), 0);
     } else {
-        covers = data.at("covers").get<std::vector<int>>();
+        for (const nlohmann::json& position : data.at("covers")) {
+            covers.push_back(int_of(position, "covers index"));
+        }
         std::sort(covers.begin(), covers.end());
     }
     if (covers.empty() || std::set<int>(covers.begin(), covers.end()).size() != covers.size()) {

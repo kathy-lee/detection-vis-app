@@ -65,14 +65,25 @@ cmake --build "$OUT/build" > "$OUT/build.log" 2>&1 || { tail -n 30 "$OUT/build.l
 echo "warnings in the build: $(grep -c 'warning:' "$OUT/build.log" || true)"
 
 step "3. the tests that need no GPU, then those on the GPU"
+# A test that lacks what it needs says "skipped:" and passes. Those lines are
+# shown, so that "passed" is not read as "ran"; on the GPU none may skip,
+# because the release brings the models those tests need.
 for group in unit gpu; do
-  ctest --test-dir "$OUT/build" -L "$group" --output-on-failure > "$OUT/$group.log" 2>&1 \
+  ctest --test-dir "$OUT/build" -L "$group" -V > "$OUT/$group.log" 2>&1 \
     || { tail -n 30 "$OUT/$group.log"; exit 1; }
-  grep "tests passed" "$OUT/$group.log"
+  grep "tests passed" "$OUT/$group.log" \
+    || { echo "run_trial.sh: no result of the $group tests in $OUT/$group.log" >&2; exit 1; }
+  SKIPPED=$(grep -o "skipped: .*" "$OUT/$group.log" | sort | uniq -c || true)
+  if [ -n "$SKIPPED" ]; then
+    echo "tests of the $group group that did not run:"
+    echo "$SKIPPED"
+    [ "$group" != gpu ] || { echo "run_trial.sh: a GPU test did not run" >&2; exit 1; }
+  fi
 done
 
 step "4. install"
-cmake --install "$OUT/build" --prefix "$OUT/prefix" > "$OUT/install.log" 2>&1
+cmake --install "$OUT/build" --prefix "$OUT/prefix" > "$OUT/install.log" 2>&1 \
+  || { tail -n 30 "$OUT/install.log"; exit 1; }
 ls "$OUT/prefix/lib" "$OUT/prefix/include/radar_detector"
 
 step "5. build the example as a project of its own against the installed library"

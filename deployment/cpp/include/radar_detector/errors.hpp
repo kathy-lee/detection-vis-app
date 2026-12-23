@@ -24,15 +24,16 @@ public:
     using Error::Error;
 };
 
-// The network could not be loaded or run, or returned values that are not
-// finite.
+// The network cannot run as asked (an unknown precision, or the bundle has no
+// model file for it), or it returned values that are not finite.
 class BackendError : public Error {
 public:
     using Error::Error;
 };
 
 // No usable engine: none is cached and building was not allowed, or the build
-// failed.
+// failed. Also a failure of the GPU or its inference library while loading or
+// running the network.
 class EngineError : public Error {
 public:
     using Error::Error;

@@ -48,7 +48,10 @@ endif()
 target_compile_definitions(cpp_tests PRIVATE
   RD_PROJECT_VERSION="${PROJECT_VERSION}"
   RD_PYTHON_TEST_DATA="${_rd_test_models}"
+  RD_REPLAY_PROGRAM="$<TARGET_FILE:cpp_replay>"
   RD_TEST_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/cases")
+# One test runs the replay program, so it must be built before the tests run.
+add_dependencies(cpp_tests cpp_replay)
 target_compile_options(cpp_tests PRIVATE -Wall -Wextra -Wpedantic)
 
 # One CTest case per label; each runs the doctest suite of the same name.
@@ -72,6 +75,20 @@ add_test(NAME "outside project builds"
     "-DRD_GENERATOR=${CMAKE_GENERATOR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/outside_project/check.cmake")
 set_tests_properties("outside project builds" PROPERTIES LABELS unit)
+
+# Release is this project's default build type only when it is built on its
+# own. --fresh, because an earlier run's choice would stay in the cache.
+add_test(NAME "an including project keeps its build type"
+  COMMAND ${CMAKE_COMMAND} --fresh
+    -S "${CMAKE_CURRENT_SOURCE_DIR}/including_project"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/including_project"
+    -G "${CMAKE_GENERATOR}"
+    "-DRD_SOURCE=${PROJECT_SOURCE_DIR}"
+    "-DTENSORRT_ROOT=${RD_TENSORRT_DIR}"
+    "-DCUDA_ROOT=${RD_CUDA_DIR}")
+set_tests_properties("an including project keeps its build type" PROPERTIES
+  LABELS unit
+  PASS_REGULAR_EXPRESSION "build type of the including project: ''")
 
 # The configure step must name what is wrong with the SDK folder. Each case
 # configures this project again in a scratch folder and expects a refusal.

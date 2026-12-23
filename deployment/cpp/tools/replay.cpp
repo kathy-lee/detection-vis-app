@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <radar_detector/bundle.hpp>
 #include <radar_detector/detector.hpp>
 #include <radar_detector/types.hpp>
 
@@ -22,6 +23,11 @@ constexpr int exit_failed = 1;
 constexpr int exit_usage = 2;
 
 int run(const rd_tools::ReplayOptions& options) {
+    // Creating the detector can mean building an engine, which takes about a
+    // minute; what the command line lacks is said before that.
+    const std::optional<double> fps = rd_tools::replay_rate(
+        options, radar_detector::Bundle::load(options.bundle).temporal().frame_period_s);
+
     const std::vector<rd_tools::Recording> recordings = rd_tools::load_frame_list(options.frames);
     rd_tools::Recording recording = rd_tools::select_recording(recordings, options.recording);
     if (options.limit && recording.frames.size() > *options.limit) {
@@ -37,8 +43,6 @@ int run(const rd_tools::ReplayOptions& options) {
     }
 
     radar_detector::Detector detector(options.bundle, radar_detector::Options{.precision = options.precision});
-    const std::optional<double> fps =
-        rd_tools::replay_rate(options, detector.bundle().temporal().frame_period_s);
     std::cout << std::format("loaded {} (tensorrt {}) in {:.2f} s", options.bundle.string(),
                              options.precision, detector.load_seconds())
               << std::endl;

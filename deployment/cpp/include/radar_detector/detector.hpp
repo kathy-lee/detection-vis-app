@@ -59,9 +59,11 @@ public:
     // joins frames that were not consecutive.
     //
     // Throws InputError if the frame has the wrong size or holds NaN or
-    // infinite values, BackendError if the network fails or returns such
-    // values. The detector stays usable after either; for a window model the
-    // refused or failed frame counts as a gap.
+    // infinite values, BackendError if the network returns such values. The
+    // detector stays usable after either; for a window model the refused or
+    // failed frame counts as a gap. Throws EngineError if the GPU or its
+    // inference library fails while the network runs; the frame counts as a
+    // gap as well, but such a failure seldom goes away with the next frame.
     std::vector<Result> detect(std::span<const std::byte> frame, const FrameInfo& info,
                                DetectOptions options = {});
 
