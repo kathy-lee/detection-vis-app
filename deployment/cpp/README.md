@@ -691,7 +691,7 @@ tests are the program `build/tests/cpp_tests`, which `ctest` runs. They come in 
 
 | Group | Needs | What it checks |
 |---|---|---|
-| `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Four further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder; one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it; and one that a project which includes the library with `add_subdirectory` (`tests/including_project/`) keeps its own build type. |
+| `unit` | nothing beyond the build | The bundle reader, the window logic, the post-processing on invented cases, the tools' file formats and command lines. Four further cases check the build itself: two that the configure step names a missing or wrong TensorRT folder; one, "outside project builds", that installs the library into a scratch folder and builds and runs `tests/outside_project/` against it; and one, "including project builds", that configures `tests/including_project/`, which includes the library with `add_subdirectory`, checks that it keeps its own build type, and builds and runs its program. |
 | `gpu` | the GPU | Engine building and caching, and the detector on a small test model. The small models are read from `tests/data/models/` in a release and from `../python/tests/data` in the repository. |
 | `data` | the bundles under `MODEL_ROOTDIR` and the reference files beside them | The post-processing on real network outputs, against values the Python library computed. The reference files are written by `uv run python -m tools.cpp.reference <bundle>` in `../python`. |
 

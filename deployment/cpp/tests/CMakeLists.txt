@@ -76,19 +76,18 @@ add_test(NAME "outside project builds"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/outside_project/check.cmake")
 set_tests_properties("outside project builds" PROPERTIES LABELS unit)
 
-# Release is this project's default build type only when it is built on its
-# own. --fresh, because an earlier run's choice would stay in the cache.
-add_test(NAME "an including project keeps its build type"
-  COMMAND ${CMAKE_COMMAND} --fresh
-    -S "${CMAKE_CURRENT_SOURCE_DIR}/including_project"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/including_project"
-    -G "${CMAKE_GENERATOR}"
+# A project may also take the library in as source: it keeps its own build
+# type, and its program builds against the library and runs.
+add_test(NAME "including project builds"
+  COMMAND ${CMAKE_COMMAND}
     "-DRD_SOURCE=${PROJECT_SOURCE_DIR}"
-    "-DTENSORRT_ROOT=${RD_TENSORRT_DIR}"
-    "-DCUDA_ROOT=${RD_CUDA_DIR}")
-set_tests_properties("an including project keeps its build type" PROPERTIES
-  LABELS unit
-  PASS_REGULAR_EXPRESSION "build type of the including project: ''")
+    "-DRD_INCLUDING_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/including_project"
+    "-DRD_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/including_project"
+    "-DRD_GENERATOR=${CMAKE_GENERATOR}"
+    "-DRD_TENSORRT_DIR=${RD_TENSORRT_DIR}"
+    "-DRD_CUDA_DIR=${RD_CUDA_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/including_project/check.cmake")
+set_tests_properties("including project builds" PROPERTIES LABELS unit)
 
 # The configure step must name what is wrong with the SDK folder. Each case
 # configures this project again in a scratch folder and expects a refusal.
