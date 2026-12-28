@@ -36,9 +36,11 @@ described in the README of the Python library.
 explains what happens inside. Section 6 is for work on the library itself, section 7 tries a whole
 release as its receiver would, and section 8 lists the differences from the Python library.
 
-## 2. What is needed
+## 2. What you need to build and run the library
 
-The library is delivered as source code and built with CMake on the PC that runs it.
+The library always comes as source code and is built with CMake on the PC that runs it. That is
+so in a release, where this folder is `library/cpp/`, and in the repository, where it is
+`deployment/cpp/`. This section holds for both.
 
 | Needed | Tested with |
 |---|---|
@@ -82,11 +84,15 @@ The build looks for these files and stops with a message naming the first one th
 
 It also checks that TensorRT's major version is 11 and refuses any other.
 
-## 3. Build and install
+## 3. Build the library and install it for your program
+
+This section is for someone who wants the library in a program of their own. It builds the source
+and installs the result into a folder that the program is then linked against.
 
 ### 3.1 Build the library and install it
 
-From the folder that holds this README, with `DETECTION_SDK_ROOTDIR` set (section 2.1):
+From the folder that holds this README (`library/cpp/` in a release, `deployment/cpp/` in the
+repository), with `DETECTION_SDK_ROOTDIR` set (section 2.1):
 
 ```bash
 cmake -S . -B build -G Ninja
@@ -104,7 +110,19 @@ The install folder then holds everything another project needs:
 | `lib/cmake/radar_detector/` | the files with which CMake finds the library |
 | `share/doc/radar_detector/licenses/` | the licences of the helper libraries built into the library |
 
-The tools and the tests are not installed; they stay in `build/`.
+Besides the library, the build gives five programs. They are not installed; they stay in `build/`:
+
+| Program | Source | What it does |
+|---|---|---|
+| `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
+| `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
+| `build/tools/cpp_replay` | `tools/replay.cpp` | Plays one recording at the sensor's frame rate, as a live sensor would, and prints every result |
+| `build/tools/cpp_example` | `tools/example.cpp` | The smallest complete program: frames in, detections printed |
+| `build/tests/cpp_tests` | `tests/` | The tests |
+
+Section 5.5 describes the four tools and their options, section 6 the tests. The programs are built
+only when this folder is the top-level project; a project that includes the library with
+`add_subdirectory` (section 3.2) gets the library alone.
 
 ### 3.2 Link it into your program
 
@@ -169,7 +187,7 @@ folder by name. The search path that linkers write by default serves only the li
 names itself, not those loaded later by another library. The option selects the older form of the
 search path, which serves both.
 
-## 4. Use the library
+## 4. Use the library in your program
 
 Sections 4.1 to 4.3 follow one call from start to end: an example, what you pass in and what you
 get back. Sections 4.4 to 4.6 cover what a real program needs in addition: what to do between
@@ -647,10 +665,15 @@ flowchart TD
   `frame_reader.cpp`, `run_files.cpp` and `replay_loop.cpp` are built as a small static library,
   `rd_tools`, so that the tests can use them too.
 
-## 6. Build from source and run the tests
+## 6. Work on the library: build in place and run the tests
 
-This section is for someone working in this repository: it builds the library and its programs in
-place and runs the tests. It does not install the library for another program.
+This section is for someone who changes the library in this repository. The build is the same as
+in section 3.1, without the install step: the library and its programs stay in `build/`, and the
+tests are run from there.
+
+In a release, the `unit` and `gpu` groups run in the same way once `DETECTION_SDK_ROOTDIR` is set
+(section 2.1); a release has no `.env`. The `data` group needs the repository's bundles and their
+reference files and is not for a release.
 
 From `deployment/cpp`. The first line loads `DETECTION_SDK_ROOTDIR` and `MODEL_ROOTDIR` from `.env`
 into the shell, so that the build finds TensorRT and CUDA and the tests find the bundles:
@@ -663,20 +686,8 @@ ctest --test-dir build --output-on-failure -L gpu     # needs the GPU
 ctest --test-dir build --output-on-failure -L data    # needs the bundles and their reference files
 ```
 
-The build gives the library `radar_detector` and five programs:
-
-| Program | Source | What it does |
-|---|---|---|
-| `build/tools/cpp_build_engine` | `tools/build_engine.cpp` | Builds the TensorRT engines of a bundle ahead of time |
-| `build/tools/cpp_benchmark` | `tools/benchmark.cpp` | Plays the test frames through the library and writes results and times to files |
-| `build/tools/cpp_replay` | `tools/replay.cpp` | Plays one recording at the sensor's frame rate, as a live sensor would, and prints every result |
-| `build/tools/cpp_example` | `tools/example.cpp` | The smallest complete program: frames in, detections printed |
-| `build/tests/cpp_tests` | `tests/` | The tests |
-
-The programs are built only when this folder is the top-level project. A project that includes
-the library with `add_subdirectory` gets the library alone.
-
-The tests come in three groups:
+The build gives the library `radar_detector` and the five programs listed in section 3.1. The
+tests are the program `build/tests/cpp_tests`, which `ctest` runs. They come in three groups:
 
 | Group | Needs | What it checks |
 |---|---|---|
@@ -691,14 +702,25 @@ GPU, is checked by `tools.cpp.compare` (section 5.5).
 
 This section is for someone who has made a release and wants to try it before it is delivered, and
 for a receiver who wants to try a delivery on their own PC. It works on a release folder, not on
-the repository; the script is part of every release, in `library/cpp/tools/release_trial/`.
+the repository; the script is part of every release, in `library/cpp/tools/release_trial/`: `run_trial.sh` takes a release folder and does by itself what a receiver does
+with it:
 
-`tools/release_trial/run_trial.sh` takes a release folder and does what a receiver does with it. It
-copies the source and the bundle out of the release, builds the source as a shared library, runs
-the `unit` and `gpu` tests, installs the library, builds `example.cpp` as a project of its own
-against the installed library, builds one engine with `cpp_build_engine`, and runs the example and
-`cpp_benchmark` on the bundle. The release folder is only read; everything is written to an output
-folder.
+1. copies the source and the bundle out of the release;
+2. builds the source (section 3.1), as a shared library;
+3. runs the `unit` and `gpu` tests (section 6);
+4. installs the library (section 3.1);
+5. builds `example.cpp` as a project of its own against the installed library (section 3.2);
+6. builds one engine with `cpp_build_engine` (section 5.5);
+7. runs that example on the bundle (section 4.1): the one step in which the installed library
+   runs;
+8. plays 100 frames with `cpp_benchmark` (section 5.5) and writes all results to files, which the
+   comparison with the Python library below reads.
+
+The release folder is only read; everything is written to an output folder. The script adds no
+other way of using the library: a pass shows that section 3 and the release folder are complete.
+It differs from section 3.1 in one point, the shared library (`-DBUILD_SHARED_LIBS=ON`). The trial
+therefore does not try the static library of section 3.1; that is installed, linked and started by
+the `unit` test "outside project builds" when the tests run in a default build (section 6).
 
 It can be run in two ways, with the same steps:
 

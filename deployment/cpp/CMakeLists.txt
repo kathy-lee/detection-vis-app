@@ -106,6 +106,7 @@ target_link_libraries(radar_detector PRIVATE sdk::tensorrt sdk::nvonnxparser sdk
 # library is linked with it; without it, TensorRT's folder would have to be in
 # LD_LIBRARY_PATH.
 target_link_options(radar_detector PUBLIC "LINKER:--disable-new-dtags")
+# Enable strict compiler warnings to catch potential bugs and non-standard C++ usage.
 target_compile_options(radar_detector PRIVATE -Wall -Wextra -Wpedantic)
 # The post-processing repeats the Python library's arithmetic term for term.
 # A multiplication and an addition must not be merged into one instruction
