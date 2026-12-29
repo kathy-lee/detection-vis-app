@@ -698,6 +698,26 @@ tests are the program `build/tests/cpp_tests`, which `ctest` runs. They come in 
 Whether the whole library returns what the Python library returns, on all test frames and on the
 GPU, is checked by `tools.cpp.compare` (section 5.5).
 
+### 6.1 After a change
+
+1. **Run the tests** (above), all three groups.
+2. **Decide on the version number.** A change in what the library does gets a new number. So does
+   any change of the source, even of this README, once a release with the current number was
+   delivered: the release tool refuses two releases of one version with different source. If the
+   release with the current number was never delivered, the number may stay, and that release is
+   deleted before the new one is made.
+3. **Write a new version number in all its places:** `project(... VERSION ...)` in
+   `CMakeLists.txt`, `include/radar_detector/version.hpp`, the test "the version is the version of
+   the project" in `tests/test_errors.cpp`, and sections 1 and 8 of this README. When the middle
+   number changes, the lines `find_package(radar_detector 0.1 REQUIRED)` change too: in section
+   3.2, in `tests/outside_project/CMakeLists.txt` and in `tools/release_trial/run_trial.sh`. A new
+   number needs a new benchmark with `--cpp-build` (section 5.5), because the release tool accepts
+   only a report that was measured with the same version.
+4. **Commit.** A release packs only the files that git tracks, and records the commit.
+5. **Make the release** of each bundle (section 6.7 of the [Python README](../python/README.md)).
+6. **Try one release** (section 7); in the container when the build files, the tests or the list of
+   what is needed (section 2) changed.
+
 ## 7. Try a release as a receiver would
 
 This section is for someone who has made a release and wants to try it before it is delivered, and
@@ -718,11 +738,19 @@ with it:
 
 The release folder is only read; everything is written to an output folder. The script adds no
 other way of using the library: a pass shows that section 3 and the release folder are complete.
-It differs from section 3.1 in one point, the shared library (`-DBUILD_SHARED_LIBS=ON`). The trial
-therefore does not try the static library of section 3.1; that is installed, linked and started by
-the `unit` test "outside project builds" when the tests run in a default build (section 6).
 
-It can be run in two ways, with the same steps:
+The script builds the library shared (`-DBUILD_SHARED_LIBS=ON`), where section 3.1 builds it
+static. Of the four ways of using the library, the trial and the tests try three:
+
+| | static, the default | shared |
+|---|---|---|
+| **installed, found with `find_package`** (section 3.2) | the `unit` test "outside project builds", when the tests run in a default build (section 6) | the trial: steps 4, 5 and 7 |
+| **included with `add_subdirectory`** (section 3.2, "Without installing") | the `unit` test "including project builds", in a default build and in step 3 of the trial | not tried |
+
+So a trial alone does not try the installed static library, the main way of section 3. That one is
+covered when the tests are run in a default build, as section 6.1 asks for after every change.
+
+The script can be run in two ways, with the same steps:
 
 - **Directly**, on a PC that has the compiler, CMake, Ninja and the SDK. `FRAME_LIST` is a frame
   list as `cpp_benchmark` takes it, and `OUT` a new folder:
