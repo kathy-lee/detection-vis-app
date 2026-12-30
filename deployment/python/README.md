@@ -580,7 +580,9 @@ above, the release is refused when:
 - the C++ source has uncommitted changes,
 - the previous C++ release of this bundle has the same version number but other source files
   (the message names them; give the changed library a new version number, or delete that
-  release if it was never delivered), or
+  release if it was never delivered),
+- nothing changed since the previous C++ release of this bundle: the same version number, source
+  files, `bundle.json` and report, or
 - the source as packed does not configure, build and pass its unit tests. This compiles the
   whole library in a temporary build folder and needs `DETECTION_SDK_ROOTDIR` in `.env`.
 

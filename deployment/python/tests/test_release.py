@@ -494,12 +494,28 @@ def test_cpp_release_refused_when_the_same_version_has_another_set_of_files(bund
 
 def test_cpp_release_of_the_same_version_and_source_is_made_again(bundle_dir, tmp_path, cpp_side_effects,
                                                                    monkeypatch):
-    """A later commit that leaves the packed files alone is the same source."""
+    """A later commit that leaves the packed files alone is the same source; with a new report,
+    for example after a change of the driver, it is released again."""
     released_earlier(bundle_dir, tmp_path)
     _, files = release.cpp_source()
     monkeypatch.setattr(release, "cpp_source", lambda: ("f" * 40, files))
-    notes = (cpp_release(bundle_dir, tmp_path) / "RELEASE_NOTES.md").read_text()
+    measured_again = python_rows() + [dict(r, load_s=9.9) for r in cpp_rows()]
+    notes = (cpp_release(bundle_dir, tmp_path, measured_again) / "RELEASE_NOTES.md").read_text()
     assert "- library: unchanged (0.1.0)" in notes
+
+
+def test_cpp_release_refused_when_nothing_changed_since_the_previous_one(bundle_dir, tmp_path, cpp_side_effects):
+    released_earlier(bundle_dir, tmp_path)
+    with pytest.raises(SystemExit, match=r"release refused: nothing changed since release earlier: "
+                                         r"same version 0\.1\.0, same source, same bundle, same report"):
+        cpp_release(bundle_dir, tmp_path)
+    assert [p.name for p in (tmp_path / "releases").iterdir()] == ["earlier"]
+
+
+def test_cpp_release_with_a_changed_bundle_json_is_made_again(bundle_dir, tmp_path, cpp_side_effects):
+    earlier = released_earlier(bundle_dir, tmp_path)
+    (earlier / "bundle" / "bundle.json").write_text("{}")
+    assert cpp_release(bundle_dir, tmp_path).name != "earlier"
 
 
 def test_cpp_release_of_a_new_version_may_have_other_source(bundle_dir, tmp_path, cpp_side_effects, monkeypatch):

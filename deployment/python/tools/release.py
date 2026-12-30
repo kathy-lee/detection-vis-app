@@ -474,6 +474,10 @@ def source_differences(released: Path, files: dict[str, Path]) -> list[str]:
                   or (released / name).read_bytes() != files[name].read_bytes())
 
 
+def _same_file(released: Path, current: Path) -> bool:
+    return released.is_file() and released.read_bytes() == Path(current).read_bytes()
+
+
 def _pack_wheel(library_dir: Path) -> None:
     """The wheel, refused if it holds anything but radar_detector, and the tested versions."""
     with tempfile.TemporaryDirectory() as build_dir:
@@ -535,6 +539,11 @@ def make_release(bundle_dir, report_path, out_root, run_tests: bool = True, libr
             raise SystemExit(f"release refused: release {previous_folder.name} has the same version {version} "
                              "but other source:\n  " + "\n  ".join(differing) + "\nGive the changed library a new "
                              "version number, or delete that release if it was never delivered.")
+        # A second release needs a reason: a bundle or a report the previous one does not hold.
+        if (_same_file(previous_folder / "bundle" / "bundle.json", bundle.folder / "bundle.json")
+                and _same_file(previous_folder / "acceptance" / "report.json", report_path)):
+            raise SystemExit(f"release refused: nothing changed since release {previous_folder.name}: same "
+                             f"version {version}, same source, same bundle, same report")
     # everything goes into a temporary folder, renamed at the end, so a failure leaves no release
     tmp = out_root / f"{name}.tmp-{os.getpid()}"
     try:

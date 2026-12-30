@@ -700,13 +700,26 @@ GPU, is checked by `tools.cpp.compare` (section 5.5).
 
 ### 6.1 After a change
 
-Which of the eight steps below apply depends on what changed:
+This section lists what to do after something changed, so that the changed library is tested,
+measured and released again in the same way every time. It has eight steps, from running the tests
+to trying a release. Which of them apply depends on what changed:
 
 | What changed | Steps | Version number and earlier release |
 |---|---|---|
-| The source of the library, this README included | all eight; steps 3, 4 and 5 only when their condition holds | Steps 2 and 7 decide. |
+| The source of the C++ library (`deployment/cpp`), this README included | all eight; steps 3, 4 and 5 only when their condition holds | Steps 2 and 7 decide. |
 | What the library runs on, with the source untouched: a new driver branch, another TensorRT 11 or CUDA runtime, another PC | 1, 4, 5, 7, 8 | The number stays and the earlier release is kept, because the source is the same. The notes of the new release list how its speeds differ from those of the earlier one. |
 | A bundle, with the source untouched: its model files or `bundle.json` | 1, 4, 5, 7, 8, for that bundle only | As in the row above. |
+
+When more than one row applies, take the steps of all of them.
+
+The steps do not apply to a change of anything else:
+
+- **The Python library.** It has its own release description in section 6.7 of the
+  [Python README](../python/README.md).
+- **The Python tools only** (`tools.benchmark`, `tools.release`, `tools.compare_reports` and so
+  on). They are not packed into a C++ release, so the C++ releases stay valid; the Python test
+  suite is the check.
+- **The rest of the repository**, such as the app or the training code.
 
 A changed bundle is made with the tools of the Python library first (section 6 of the
 [Python README](../python/README.md)). Before step 1, write the reference files of the `data`
@@ -777,6 +790,9 @@ is next loaded (section 5.1).
    | new | changed | Kept. The new release stands beside them. |
    | the same | unchanged | Kept. The new release stands beside them, and its notes list how its speeds differ. |
    | the same | changed | Delete those with this number first; the release tool refuses otherwise. Allowed only while none of them was delivered. |
+
+   When nothing changed since the previous release of a bundle (the same version, source, bundle
+   and report), there is nothing to release, and the release tool refuses.
 8. **Try one release** (section 7); in the container when the build files, the tests or the list of
    what is needed (section 2) changed.
 
