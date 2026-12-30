@@ -704,7 +704,7 @@ Which of the eight steps below apply depends on what changed:
 
 | What changed | Steps | Version number and earlier release |
 |---|---|---|
-| The source of the library, this README included | all eight | Step 2 decides. |
+| The source of the library, this README included | all eight; steps 3, 4 and 5 only when their condition holds | Steps 2 and 7 decide. |
 | What the library runs on, with the source untouched: a new driver branch, another TensorRT 11 or CUDA runtime, another PC | 1, 4, 5, 7, 8 | The number stays and the earlier release is kept, because the source is the same. The notes of the new release list how its speeds differ from those of the earlier one. |
 | A bundle, with the source untouched: its model files or `bundle.json` | 1, 4, 5, 7, 8, for that bundle only | As in the row above. |
 
@@ -719,27 +719,33 @@ is next loaded (section 5.1).
 1. **Run the tests** (above), all three groups.
 2. **Decide on the version number.** A change in what the library does gets a new number. So does
    any change of the source, even of this README, once a release with the current number was
-   delivered: the release tool refuses two releases of one version with different source. If the
-   release with the current number was never delivered, the number may stay, and that release is
-   deleted before the new one is made.
-3. **Write a new version number in all its places:** `project(... VERSION ...)` in
+   delivered: the release tool refuses two releases of one version with different source. If no
+   release with the current number was ever delivered, the number may stay; step 7 then deletes
+   the releases that carry it.
+3. **If step 2 gave a new number, write it in all its places:** `project(... VERSION ...)` in
    `CMakeLists.txt`, `include/radar_detector/version.hpp`, the test "the version is the version of
    the project" in `tests/test_errors.cpp`, and sections 1 and 8 of this README. When the middle
    number changes, the lines `find_package(radar_detector 0.1 REQUIRED)` change too: in section
    3.2, in `tests/outside_project/CMakeLists.txt` and in `tools/release_trial/run_trial.sh`.
-4. **Benchmark** each bundle (section 5.5), with nothing else using the GPU:
+4. **Benchmark each bundle, when one of these holds:**
+
+   - the version number is new: the release tool accepts only a report that was measured with
+     the version it releases;
+   - code that runs when a detector is created or for each frame changed;
+   - what the library runs on changed;
+   - the bundle changed: the release tool accepts only a report that was measured on the model
+     files it releases.
+
+   When none holds, as after a change of only the documentation or the tests with the number
+   kept, the last report stays valid and steps 4 and 5 are left out. Otherwise, with nothing else
+   using the GPU (section 5.5):
 
    ```bash
    # from ../python
    uv run python -m tools.benchmark <bundle> --backends tensorrt --cpp-build ../cpp/build
    ```
-
-   This is needed when the version number is new, because the release tool accepts only a report
-   that was measured with the same version; when code on the path of a frame changed; and when
-   what the library runs on changed. It is not needed for a change of the documentation or the
-   tests while the number stays.
-5. **Compare the new report with the previous one** of the same bundle, and decide whether to
-   release:
+5. **If step 4 was run, compare the new report with the previous one** of the same bundle, and
+   decide whether to release with these numbers:
 
    ```bash
    # from ../python; a report folder is <bundle>_evaluation/benchmark/<date>
@@ -764,6 +770,13 @@ is next loaded (section 5.1).
    number stays the same through this, as long as nothing was delivered with it.
 6. **Commit.** A release packs only the files that git tracks, and records the commit.
 7. **Make the release** of each bundle (section 6.7 of the [Python README](../python/README.md)).
+   What happens to the earlier releases depends on the number and the source:
+
+   | Version number | Source | Earlier C++ releases |
+   |---|---|---|
+   | new | changed | Kept. The new release stands beside them. |
+   | the same | unchanged | Kept. The new release stands beside them, and its notes list how its speeds differ. |
+   | the same | changed | Delete those with this number first; the release tool refuses otherwise. Allowed only while none of them was delivered. |
 8. **Try one release** (section 7); in the container when the build files, the tests or the list of
    what is needed (section 2) changed.
 
