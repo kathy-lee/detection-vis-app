@@ -26,6 +26,12 @@ FP32 and FP16 are 32-bit and 16-bit floating point, INT8 is 8-bit integer.
 **Where to read on.** To run a bundle you received, read sections 2 to 4. Section 5 explains what
 happens inside. To make a bundle from a training run, read section 6.
 
+**A C++ library** for the same bundles is in [`../cpp`](../cpp/README.md). It is for programs
+written in C++ and for PCs without Python. It runs on TensorRT only, returns the same detections
+as this library, and has its own version number. Its README describes how to build and use it and
+lists the differences; bundles are still made, scored and released with the Python tools described
+here.
+
 ## 2. Install
 
 You need Linux, `uv`, an NVIDIA GPU with a compatible driver (section 7 lists the tested one) and
@@ -91,7 +97,7 @@ for result in detector.flush():
 ```
 
 `recording` stands for your own data source. The first detector made with `backend="tensorrt"`
-builds an engine for your GPU, which takes longer; later ones load it (section 5.5).
+builds an engine for your GPU, which takes longer; later ones load it (section 5.6).
 
 ### 3.2 What you pass in
 
@@ -276,7 +282,15 @@ The path through the library is the same as in 0.2.0. What changed:
 - Deleting a `Detector` frees its GPU memory at once.
 - The benchmark reports accuracy and speed as two separate verdicts (section 6.6).
 
-### 5.4 Temporal settings in bundle.json
+### 5.4 Version 0.2.2: equal scores in a defined order
+
+T-FFTRadNet's box suppression sorts the candidates by score. Up to 0.2.1 the order of candidates
+with exactly the same score was left to NumPy's default sorting method. From 0.2.2 it is defined:
+of equal scores, the candidate that comes later in the detection map stands first. Where two
+overlapping boxes have the same score, a different one of the two may now be kept than before. The
+C++ library follows the same rule, so both libraries return the same detections in the same order.
+
+### 5.5 Temporal settings in bundle.json
 
 The `temporal` block in `bundle.json` describes the window. Bundles without it use a single frame
 per call.
@@ -293,7 +307,7 @@ per call.
 Example: with `window` 16 and `stride` 8, the model runs on frames 0–15, then 8–23, then 16–31.
 Frames 8–15 are predicted twice, and `combine` `mean` averages the two.
 
-### 5.5 TensorRT engines
+### 5.6 TensorRT engines
 
 TensorRT compiles each model file into an engine for one GPU. The first
 `Detector(..., backend="tensorrt")` for a precision builds it and keeps it in
@@ -303,7 +317,7 @@ TensorRT or CUDA changes.
 `Detector(..., build_engine=False)` refuses to build, so a program never spends time on it by
 surprise. The engine must then already exist (section 6.4).
 
-### 5.6 Precision and convolution algorithms
+### 5.7 Precision and convolution algorithms
 
 Each precision runs its own model file (`model.onnx`, `model_fp16.onnx`, `model_int8.onnx`), so
 both backends run the same graph at a given precision. The graph's input and outputs are FP32 in
@@ -469,6 +483,24 @@ from disk, because a sensor also delivers frames independently of the processing
 time and `wait` is how long the processing waited for the frame. `--read-ahead N` sets how many
 frames are read ahead (default 2). With `0`, reading ahead is off and `wait` equals `read`.
 
+**Compare two reports.** After a change of the library or of the PC (a new driver, for example),
+this shows what moved between an earlier and a new benchmark of the same bundle:
+
+```bash
+uv run python -m tools.compare_reports EARLIER_REPORT_FOLDER NEW_REPORT_FOLDER
+```
+
+A report folder is `<bundle>_evaluation/benchmark/<date>`. The tool only reads the two
+`report.json` files. It prints each report's date and, where the report records it, the folder name
+of its bundle (reports made before 30 December 2026 do not). It prints the entries of the environment that differ, and for every setting
+both reports measured, the accuracy and the speed of the library in the earlier and the new run. It
+does not judge the differences: two runs on the same PC differ a little in speed by themselves, so
+run the benchmark again before concluding from an unexpected difference. If the two runs were made
+with other settings, such as `--limit`, the tool says that their numbers are not comparable. If
+they measured different bundles, it names the model files whose content differs; the differences
+in the numbers then include the effect of the other model. A value that an early report does not
+have is shown as `-`.
+
 **Repeat the benchmark of a release.** This checks an installation from section 2 on your own PC.
 It also needs the matching repository's tools, the CRUW recordings under `$DATASET_ROOTDIR/CRUW`
 and the ground truth generated during export. Continue in the shell and directory of section 2 and
@@ -520,6 +552,42 @@ It first runs both test suites, and refuses to make a release when:
 - the temporal settings of report and bundle differ,
 - the report was made with `--limit`, so it covers only part of the test frames, or
 - no setting meets the accuracy tolerance.
+
+Only the rows of the Python library are read. Rows of the C++ library in the same report are
+neither needed nor judged.
+
+**Release the C++ library.** The same tool makes a release of the C++ library in `../cpp`, in a
+folder of its own:
+
+```bash
+uv run python -m tools.release BUNDLE --library cpp
+```
+
+The folder is named `radar_detector_cpp-<version>_<bundle>_<date>`. It holds the C++ source in
+`library/cpp/`, the bundle, the benchmark report and the release notes, and no wheel. The report is
+copied whole, so the rows of the Python library stand beside the C++ rows as the baseline of the
+speed comparison. `release.json` names the commit of the source and the versions of TensorRT, the
+CUDA runtime, the compiler and CMake it was built with.
+
+Only the C++ rows are judged, and the Python test suites are not run. Beyond the report checks
+above, the release is refused when:
+
+- the report has no measured C++ row for one of the bundle's TensorRT precisions (run the benchmark
+  with `--cpp-build`),
+- the report's C++ rows were measured with another version of the C++ library than the source
+  now holds (a change in the library's behaviour gets a new version number, and then a new
+  benchmark),
+- the C++ source has uncommitted changes,
+- the previous C++ release of this bundle has the same version number but other source files
+  (the message names them; give the changed library a new version number, or delete that
+  release if it was never delivered),
+- nothing changed since the previous C++ release of this bundle: the same version number, source
+  files, `bundle.json` and report, or
+- the source as packed does not configure, build and pass its unit tests. This compiles the
+  whole library in a temporary build folder and needs `DETECTION_SDK_ROOTDIR` in `.env`.
+
+A recommended C++ setting whose time inside the library is not below that of the same Python
+setting is listed under "Known limits" in the notes. Speed never blocks a release.
 
 ## 7. Tested environment
 

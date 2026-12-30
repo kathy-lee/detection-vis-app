@@ -6,15 +6,24 @@ result in frames, its age when it comes out, and the bundle's temporal setting.
 Writes report.json and report.md.
 
     cd deployment/python && uv run python -m tools.benchmark BUNDLE [--backends onnx,tensorrt]
-        [--precisions fp32,fp16,int8] [--window-store host|device]
+        [--precisions fp32,fp16,int8] [--window-store host|device] [--cpp-build ../cpp/build]
 
 By default every setting the bundle has a model file for: ONNX Runtime fp32 and fp16, TensorRT
 fp32, fp16 and int8. TensorRT engines are not built here (python -m tools.build_engine first);
 a missing one gives a failed row. Each setting runs in its own child process, so its memory
-peaks are its own. Do not run it
+peaks are its own.
+
+With --cpp-build (the build folder of deployment/cpp) every TensorRT setting is also run with
+the C++ library, on the same frames in the same order: its program cpp_benchmark runs the
+frames and writes its results and times to files, which are scored and summarised here as a
+Python setting is. The rows say which library they belong to ("library" in report.json, the
+column "language" in report.md).
+
+Do not run it
 while a training run or another GPU job is active: the numbers would mix in that load."""
 import argparse
 import datetime
+import importlib.metadata
 import json
 import logging
 import multiprocessing
@@ -22,6 +31,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +40,9 @@ from tools.evaluations.paths import benchmark_dir
 
 SETTINGS = Path(__file__).with_name("benchmark_settings.json")
 STAGES = ("read", "wait", "preprocess", "inference", "postprocess", "total")
+DISTRIBUTION = "radar-detector"
+# cpp_benchmark's exit code for "no valid engine in the cache"
+CPP_NO_ENGINE = 3
 
 
 def resolve_max_drop(settings: dict, network: str, dataset: str, metrics: list, cli_max_drop: float | None) -> dict:
@@ -101,6 +114,12 @@ def temporal_line(temporal: dict, window_store: str | None) -> str:
     return "Temporal: " + ", ".join(parts) + "."
 
 
+def _language(row: dict) -> str:
+    """Which library a row measured: "python" or "cpp". Reports from before the C++ library
+    have no such field; they measured the Python library."""
+    return row.get("library", "python")
+
+
 def render_markdown(report: dict) -> str:
     b = report["bundle"]
     names = list(report["reference"])
@@ -114,35 +133,42 @@ def render_markdown(report: dict) -> str:
                    f"allowed, in points: {drops}.")
     day, _, time_of_day = report["date"].partition("_")
     benchmarked = f"{day} at {time_of_day.replace('-', ':')}" if time_of_day else day
+    # Reports from before the bundle's folder name was recorded have no such entry.
+    named = f"Bundle `{report['bundle_name']}`. " if report.get("bundle_name") else ""
     lines = [f"# Benchmark: {b['network']} / {b['dataset']}", "",
-             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Benchmark run on {benchmarked}.", "", limits, ""]
+             f"{named}Training run `{b['training_run']}`, epoch {b['epoch']}. Benchmark run on {benchmarked}.", "",
+             limits, ""]
     if temporal:
         lines += [temporal_line(temporal, report.get("window_store")), ""]
-    lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), "",
-             "## Accuracy", "",
-             "| backend | precision | " + " | ".join(f"{n} (ref {report['reference'][n]:.2f})" for n in names)
-             + " | meets accuracy |",
-             "|---|---|" + "---|" * len(names) + "---|"]
+    lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), ""]
+    versions = list(dict.fromkeys(f"{_language(row)} {row['library_version']}" for row in report["rows"]
+                                  if row.get("library_version")))
+    if versions:
+        lines += ["Libraries: " + ", ".join(versions) + ".", ""]
+    lines += ["## Accuracy", "",
+             "| language | backend | precision | "
+             + " | ".join(f"{n} (ref {report['reference'][n]:.2f})" for n in names) + " | meets accuracy |",
+             "|---|---|---|" + "---|" * len(names) + "---|"]
     for row in report["rows"]:
         if "error" in row:
-            lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join("—" for _ in names)
+            lines.append(f"| {_language(row)} | {row['backend']} | {row['precision']} | " + " | ".join("—" for _ in names)
                          + f" | not measured: {row['error']} |")
             continue
         acc = row["accuracy"]
         cells = [f"{acc['metrics'][n]['value']:.2f} ({acc['metrics'][n]['delta']:+.2f}"
                  f"{'' if acc['metrics'][n]['pass'] else ', too low'})" for n in names]
-        lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join(cells)
+        lines.append(f"| {_language(row)} | {row['backend']} | {row['precision']} | " + " | ".join(cells)
                      + f" | {'yes' if acc['pass'] else 'no'} |")
     lines += ["", "## Latency (ms, median / p95 / p99) and resource usage", "",
               "Whether the PC can keep up with the sensor: how long it works on one input frame, stage by "
               "stage, and how much memory that takes.", "",
-              "| backend | precision | " + " | ".join(STAGES) + " | library | FPS | deadline misses "
+              "| language | backend | precision | " + " | ".join(STAGES) + " | library | FPS | deadline misses "
               "| peak GPU MB | peak RSS MB | load s | meets deadline |",
-              "|---|---|" + "---|" * (len(STAGES) + 7)]
+              "|---|---|---|" + "---|" * (len(STAGES) + 7)]
     measured = [row for row in report["rows"] if "error" not in row]
     for row in measured:
         lat = [_summary(row["latency_ms"][s]) for s in STAGES] + [_summary(row.get("library_ms"))]
-        lines.append(f"| {row['backend']} | {row['precision']} | " + " | ".join(lat)
+        lines.append(f"| {_language(row)} | {row['backend']} | {row['precision']} | " + " | ".join(lat)
                      + f" | {row['fps']:.1f} | {row['deadline_miss_rate'] * 100:.1f} % | {row['peak_gpu_mb']:.0f} "
                      f"| {row['peak_rss_mb']:.0f} | {row['load_s']:.1f} | "
                      f"{row.get('meets_deadline') or '—'} |")
@@ -176,12 +202,13 @@ def render_markdown(report: dict) -> str:
                   "## Age of the results", "",
                   "How old a detection is when you receive it: the time since the sensor delivered the frame "
                   'it describes. "Delay frames" = how many newer frames had arrived by then.', "",
-                  "| backend | precision | delay frames (median / max) | result age ms (median / p95 / p99) |",
-                  "|---|---|---|---|"]
+                  "| language | backend | precision | delay frames (median / max) "
+                  "| result age ms (median / p95 / p99) |",
+                  "|---|---|---|---|---|"]
         for row in measured:
             delay = row.get("delay_frames")
             delay_cell = "—" if delay is None else f"{delay['median']:g} / {delay['max']}"
-            lines.append(f"| {row['backend']} | {row['precision']} | {delay_cell} | "
+            lines.append(f"| {_language(row)} | {row['backend']} | {row['precision']} | {delay_cell} | "
                          f"{_summary(row.get('result_ms'))} |")
         period_ms = (temporal.get("frame_period_s") or 1.0 / rate) * 1e3
         lines += ["", f'result age = delay frames × {period_ms:.1f} ms + "total" of the frame that completed the '
@@ -192,7 +219,7 @@ def render_markdown(report: dict) -> str:
     lines += ["Backend options:"]
     for row in measured:
         options = ", ".join(f"{k}={v}" for k, v in row.get("backend_options", {}).items() if k != "device_id")
-        lines.append(f"- {row['backend']} {row['precision']}: {options}")
+        lines.append(f"- {_language(row)} {row['backend']} {row['precision']}: {options}")
     return "\n".join(lines) + "\n"
 
 
@@ -243,23 +270,57 @@ def sensor_rate(cli_rate_hz: float | None, temporal: dict | None, config: dict) 
     return config["rate_hz"]
 
 
+def frame_period_ms(bundle, rate_hz: float) -> float:
+    return (bundle.temporal.frame_period_s or 1.0 / rate_hz) * 1e3
+
+
+def timing(frame_times: list, emissions: list, period_ms: float, rate_hz: float) -> dict:
+    """The speed part of a row, the same for both libraries.
+
+    frame_times: per input frame (read, wait, preprocess, inference, postprocess) in ms.
+    emissions: per result that detect() returned (its delay in frames, the index of the input
+    frame whose call returned it).
+
+    Read, wait and preprocess count every input frame. Inference, postprocess, total (wait + the
+    library's three stages) and library count only the frames on which inference ran. FPS,
+    deadline misses and library_mean_ms are over every input frame. A result's time runs from
+    the described frame's arrival to its emission: delay x frame period + the total of the
+    frame that returned it."""
+    from tools import metrics
+    read, wait, preprocess, inference, postprocess = np.asarray(frame_times, np.float64).reshape(-1, 5).T
+    library = preprocess + inference + postprocess
+    total = wait + library
+    ran = inference > 0
+    times = {"read": read, "wait": wait, "preprocess": preprocess, "inference": inference[ran],
+             "postprocess": postprocess[ran], "total": total[ran]}
+    library_ms = metrics.latency_summary(library[ran]) if ran.any() else None
+    library_mean_ms = float(np.mean(library))
+    delays = [delay for delay, _ in emissions]
+    result_ms = [delay * period_ms + total[index] for delay, index in emissions]
+    return {"frames": len(frame_times),
+            "latency_ms": {s: metrics.latency_summary(times[s]) if len(times[s]) else None for s in STAGES},
+            "library_ms": library_ms, "library_mean_ms": library_mean_ms,
+            "meets_deadline": metrics.meets_deadline(library_ms["p99"], library_mean_ms, rate_hz) if library_ms else None,
+            "delay_frames": {"median": float(np.median(delays)), "max": int(max(delays))} if delays else None,
+            "result_ms": metrics.latency_summary(result_ms) if result_ms else None,
+            "fps": metrics.fps(total), "deadline_miss_rate": metrics.deadline_miss_rate(library, rate_hz)}
+
+
 def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: int, rate_hz: float,
                 limit: int | None, read_ahead: int = 2, window_store: str = "host") -> dict:
     """One setting over the test recordings, in this (child) process. Each recording starts
     with reset() and ends with flush(), so no window joins two recordings.
 
-    Read, wait and preprocess count every input frame. Inference, postprocess, total (wait + the
-    library's time for the call) and library count only the calls in which inference ran: a
-    window model with a stride only stores most frames, and their times would hide the others.
-    FPS, deadline misses and library_mean_ms are over every input frame. Per result emitted
-    by detect(): its delay in frames and its result time, from the described frame's arrival to
-    its emission (delay x frame period + the completing call's total); results from flush()
-    are scored but not timed, as no later frame completed them."""
+    The speed figures are those of timing(): a window model with a stride only stores most
+    frames, and their times would hide the others. Results from flush() are scored but not
+    timed, as no later frame completed them."""
     from radar_detector import Detector
     from radar_detector.errors import EngineError
     from tools import evaluations, metrics
     from tools.sources.read_ahead import read_ahead as read_frames_ahead
 
+    row = {"library": "python", "library_version": importlib.metadata.version(DISTRIBUTION),
+           "backend": backend, "precision": precision}
     with metrics.GpuMemoryPeak() as gpu:
         try:
             # TensorRT never builds here: a build inside a timed setting would distort its load time
@@ -268,14 +329,11 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                                 window_store=window_store,
                                 **({"build_engine": False} if backend == "tensorrt" else {}))
         except EngineError as e:
-            return {"backend": backend, "precision": precision, "result": "FAIL",
+            return {**row, "result": "FAIL",
                     "error": f"{e}; build it first with: python -m tools.build_engine {bundle_dir}"}
         bundle = detector.bundle
         evaluation = evaluations.evaluation_for(bundle.network, bundle.dataset)
-        period_ms = (bundle.temporal.frame_period_s or 1.0 / rate_hz) * 1e3
-        per_frame = {s: [] for s in ("read", "wait", "preprocess", "total", "library")}
-        per_call = {s: [] for s in ("inference", "postprocess", "total", "library")}
-        delays, result_ms, results = [], [], {}
+        frame_times, emissions, results = [], [], {}
         for name, source in evaluation.recordings(bundle_dir, limit):
             detector.reset()
             played = results.setdefault(name, [])
@@ -285,40 +343,73 @@ def run_setting(bundle_dir: str, backend: str, precision: str, warmup_frames: in
                     emitted = detector.detect(frame.data, frame_id=frame.frame_id, seq=frame.seq,
                                               keep_candidates=True)
                     t = detector.last_call
-                    total = (frame.ready_s + t.library_total_s) * 1e3
-                    per_frame["read"].append(frame.read_s * 1e3)
-                    per_frame["wait"].append(frame.ready_s * 1e3)
-                    per_frame["preprocess"].append(t.preprocess_s * 1e3)
-                    per_frame["total"].append(total)
-                    per_frame["library"].append(t.library_total_s * 1e3)
-                    if t.inference_s > 0:
-                        per_call["inference"].append(t.inference_s * 1e3)
-                        per_call["postprocess"].append(t.postprocess_s * 1e3)
-                        per_call["total"].append(total)
-                        per_call["library"].append(t.library_total_s * 1e3)
-                    for r in emitted:
-                        delays.append(r.delay_frames)
-                        result_ms.append(r.delay_frames * period_ms + total)
+                    emissions += [(r.delay_frames, len(frame_times)) for r in emitted]
+                    frame_times.append((frame.read_s * 1e3, frame.ready_s * 1e3, t.preprocess_s * 1e3,
+                                        t.inference_s * 1e3, t.postprocess_s * 1e3))
                     played += emitted
             finally:
                 # stops the read-ahead thread also when a frame fails
                 frames.close()
             played += detector.flush(keep_candidates=True)
     scores = evaluation.score(bundle_dir, results, limit)
-    times = {**per_frame, **per_call}  # total and library: the calls with inference
-    library_ms = metrics.latency_summary(times["library"]) if times["library"] else None
-    library_mean_ms = float(np.mean(per_frame["library"]))
-    return {"backend": backend, "precision": precision, "frames": len(per_frame["total"]), "scores": scores,
-            "window_store": window_store if bundle.temporal.window > 1 else None,
-            "latency_ms": {s: metrics.latency_summary(times[s]) if times[s] else None for s in STAGES},
-            "library_ms": library_ms, "library_mean_ms": library_mean_ms,
-            "meets_deadline": metrics.meets_deadline(library_ms["p99"], library_mean_ms, rate_hz) if library_ms else None,
-            "delay_frames": {"median": float(np.median(delays)), "max": int(max(delays))} if delays else None,
-            "result_ms": metrics.latency_summary(result_ms) if result_ms else None,
-            "fps": metrics.fps(per_frame["total"]),
-            "deadline_miss_rate": metrics.deadline_miss_rate(per_frame["library"], rate_hz),
+    return {**row, "scores": scores, "window_store": window_store if bundle.temporal.window > 1 else None,
+            **timing(frame_times, emissions, frame_period_ms(bundle, rate_hz), rate_hz),
             "peak_gpu_mb": gpu.peak_mb, "peak_rss_mb": metrics.peak_rss_mb(), "load_s": detector.load_seconds,
             "backend_options": detector.backend_options}
+
+
+def cpp_program(cpp_build) -> Path:
+    program = Path(cpp_build) / "tools" / "cpp_benchmark"
+    if not program.is_file():
+        raise SystemExit(f"{program} does not exist; --cpp-build takes the build folder of deployment/cpp, "
+                         "after it was built")
+    return program
+
+
+def cpp_row(run_folder, bundle, rate_hz: float, limit: int | None, peak_gpu_mb: float) -> dict:
+    """The row of one C++ setting, from the files cpp_benchmark wrote: scored by the same
+    evaluation and summarised by the same statistics as a Python setting."""
+    from tools import evaluations
+    from tools.cpp.results import load_run
+    run, results = load_run(run_folder)
+    evaluation = evaluations.evaluation_for(bundle.network, bundle.dataset)
+    times = run["frames"]
+    frame_times = list(zip(*(times[f"{stage}_ms"] for stage in STAGES[:-1])))
+    emissions = [(r.delay_frames, at) for name, played in results.items()
+                 for r, at in zip(played, run["emitted_at"][name]) if at is not None]
+    options = {key: value for key, value in run["options"].items()
+               if key not in ("backend", "read_ahead", "warmup_frames", "limit")}
+    return {"library": "cpp", "library_version": run["library_version"], "backend": "tensorrt",
+            "precision": run["precision"], "scores": evaluation.score(bundle.folder, results, limit),
+            "window_store": None, **timing(frame_times, emissions, frame_period_ms(bundle, rate_hz), rate_hz),
+            "peak_gpu_mb": peak_gpu_mb, "peak_rss_mb": run["peak_rss_mb"], "load_s": run["load_s"],
+            "backend_options": options}
+
+
+def run_cpp_setting(bundle, cpp_build, frames_json, precision: str, warmup_frames: int, rate_hz: float,
+                    limit: int | None, read_ahead: int = 2) -> dict:
+    """One TensorRT setting of the C++ library: cpp_benchmark as a child process over the frames
+    of frames_json, its GPU memory watched from here, its files read and then removed. As for
+    Python, no engine is built: a missing one gives a failed row."""
+    from tools import metrics
+    program = cpp_program(cpp_build)
+    row = {"library": "cpp", "library_version": None, "backend": "tensorrt", "precision": precision}
+    with tempfile.TemporaryDirectory() as out:
+        command = [str(program), str(bundle.folder), "--frames", str(frames_json), "--out", out,
+                   "--precision", precision, "--read-ahead", str(read_ahead), "--warmup-frames", str(warmup_frames)]
+        if limit:
+            command += ["--limit", str(limit)]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with metrics.GpuMemoryPeak(pid=process.pid) as gpu:
+            _, errors = process.communicate()
+        if process.returncode == CPP_NO_ENGINE:
+            return {**row, "result": "FAIL",
+                    "error": f"{errors.strip()}; build it first with: {program.with_name('cpp_build_engine')} "
+                             f"{bundle.folder} --precisions {precision}"}
+        if process.returncode:
+            return {**row, "result": "FAIL",
+                    "error": f"cpp_benchmark failed (exit code {process.returncode}): {errors.strip()}"}
+        return cpp_row(out, bundle, rate_hz, limit, gpu.peak_mb)
 
 
 def _child(args):
@@ -341,6 +432,8 @@ def main():
     parser.add_argument("--limit", type=int, help="score only the first N test frames (accuracy then not comparable)")
     parser.add_argument("--read-ahead", type=int, default=2,
                         help="frames read from disk ahead of the processing (default 2; 0 = off)")
+    parser.add_argument("--cpp-build", help="build folder of deployment/cpp: run every TensorRT setting with the "
+                                            "C++ library as well")
     parser.add_argument("--out", help="report folder (default: <bundle>_evaluation/benchmark/<date>)")
     parser.add_argument("--force", action="store_true", help="run even if the machine is busy")
     args = parser.parse_args()
@@ -361,28 +454,44 @@ def main():
     temporal = bundle.raw.get("temporal")
     rate_hz = sensor_rate(args.rate_hz, temporal, config)
     max_drop = resolve_max_drop(config, bundle.network, bundle.dataset, list(reference), args.max_drop)
+    warmup_frames = config.get("warmup_frames", 10)
+    frames_json = None
+    if args.cpp_build:
+        from tools.cpp import frame_list
+        cpp_program(args.cpp_build)
+        # the frames the Python settings are fed, for the C++ program to read in the same order
+        frames_json = frame_list.write(bundle.folder)
     rows = []
-    context = multiprocessing.get_context("spawn")
-    for backend, precision in chosen:
-        print(f"\n{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
-        with context.Pool(1) as pool:
-            row = pool.apply(_child, ((str(bundle.folder), backend, precision,
-                                       config.get("warmup_frames", 10), rate_hz, args.limit,
-                                       args.read_ahead, args.window_store),))
+
+    def judge(row):
         rows.append(row)
         if "error" in row:
             print(f"  not measured: {row['error']}", flush=True)
-            continue
+            return
         row["accuracy"] = evaluate_row(row.pop("scores"), reference, max_drop)
         row["result"] = "PASS" if row["accuracy"]["pass"] else "FAIL"
         print(f"  total {_summary(row['latency_ms']['total'])} ms (median / p95 / p99), {row['fps']:.1f} FPS, "
               f"meets accuracy: {'yes' if row['accuracy']['pass'] else 'no'}, "
               f"meets deadline: {row['meets_deadline'] or '—'}", flush=True)
 
+    context = multiprocessing.get_context("spawn")
+    for backend, precision in chosen:
+        print(f"\n{datetime.datetime.now():%H:%M:%S} {backend} {precision} ...", flush=True)
+        with context.Pool(1) as pool:
+            judge(pool.apply(_child, ((str(bundle.folder), backend, precision, warmup_frames, rate_hz, args.limit,
+                                       args.read_ahead, args.window_store),)))
+        if frames_json and backend == "tensorrt":
+            print(f"\n{datetime.datetime.now():%H:%M:%S} {backend} {precision}, C++ library ...", flush=True)
+            judge(run_cpp_setting(bundle, args.cpp_build, frames_json, precision, warmup_frames, rate_hz,
+                                  args.limit, args.read_ahead))
+
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp
     out.mkdir(parents=True, exist_ok=True)
-    report = {"bundle": report_bundle(bundle), "reference": reference, "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
+    # The folder name tells apart bundles made from one training run; it stays outside the bundle
+    # record, which describes content and is the same wherever the folder lies.
+    report = {"bundle": report_bundle(bundle), "bundle_name": bundle.folder.name, "reference": reference,
+              "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
               "environment": environment(), "read_ahead": args.read_ahead, "temporal": temporal,
               "window_store": args.window_store if temporal else None, "date": stamp, "rows": rows}
     (out / "report.json").write_text(json.dumps(report, indent=2))

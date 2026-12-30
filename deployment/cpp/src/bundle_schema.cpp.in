@@ -1,0 +1,7 @@
+#include "bundle_data.hpp"
+
+namespace radar_detector::detail {
+
+const char* const bundle_schema_text = R"rd_schema(@RD_BUNDLE_SCHEMA_TEXT@)rd_schema";
+
+}  // namespace radar_detector::detail

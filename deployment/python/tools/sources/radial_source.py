@@ -44,8 +44,12 @@ class RadialSource:
     def __len__(self):
         return len(self.sample_ids)
 
+    def frame_files(self) -> list:
+        """[(frame_id, seq, path)] in feeding order; RADIal's test frames carry no sequence number."""
+        return [(sample, None, self.root / "radar_FFT" / f"fft_{sample:06d}.npy") for sample in self.sample_ids]
+
     def __iter__(self):
-        for sample in self.sample_ids:
+        for sample, _, path in self.frame_files():
             start = time.perf_counter()
-            data = np.load(self.root / "radar_FFT" / f"fft_{sample:06d}.npy")
+            data = np.load(path)
             yield Frame(frame_id=sample, timestamp=None, data=data, read_s=time.perf_counter() - start)

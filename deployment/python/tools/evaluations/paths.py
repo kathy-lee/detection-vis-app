@@ -34,3 +34,8 @@ def calibration_ids_path(bundle_folder) -> Path:
 
 def benchmark_dir(bundle_folder) -> Path:
     return evaluation_dir(bundle_folder) / "benchmark"
+
+
+def cpp_dir(bundle_folder) -> Path:
+    """What the C++ library's tools and tests read: the frame list and the reference files."""
+    return evaluation_dir(bundle_folder) / "cpp"
