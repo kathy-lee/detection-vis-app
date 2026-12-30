@@ -698,7 +698,13 @@ tests are the program `build/tests/cpp_tests`, which `ctest` runs. They come in 
 Whether the whole library returns what the Python library returns, on all test frames and on the
 GPU, is checked by `tools.cpp.compare` (section 5.5).
 
-### 6.1 After a change
+### 6.1 After a change of the library or of what it runs on
+
+After a change of the source, all eight steps apply. After a change of what the library runs on,
+with the source untouched (a new driver branch, another TensorRT 11 or CUDA runtime, another PC),
+steps 1, 4, 5, 7 and 8 apply: the version number stays, and the earlier release is kept, because
+the source is the same. The notes of the new release then list how its speeds differ from those of
+the earlier one.
 
 1. **Run the tests** (above), all three groups.
 2. **Decide on the version number.** A change in what the library does gets a new number. So does
@@ -710,12 +716,43 @@ GPU, is checked by `tools.cpp.compare` (section 5.5).
    `CMakeLists.txt`, `include/radar_detector/version.hpp`, the test "the version is the version of
    the project" in `tests/test_errors.cpp`, and sections 1 and 8 of this README. When the middle
    number changes, the lines `find_package(radar_detector 0.1 REQUIRED)` change too: in section
-   3.2, in `tests/outside_project/CMakeLists.txt` and in `tools/release_trial/run_trial.sh`. A new
-   number needs a new benchmark with `--cpp-build` (section 5.5), because the release tool accepts
-   only a report that was measured with the same version.
-4. **Commit.** A release packs only the files that git tracks, and records the commit.
-5. **Make the release** of each bundle (section 6.7 of the [Python README](../python/README.md)).
-6. **Try one release** (section 7); in the container when the build files, the tests or the list of
+   3.2, in `tests/outside_project/CMakeLists.txt` and in `tools/release_trial/run_trial.sh`.
+4. **Benchmark** each bundle (section 5.5), with nothing else using the GPU:
+
+   ```bash
+   # from ../python
+   uv run python -m tools.benchmark <bundle> --backends tensorrt --cpp-build ../cpp/build
+   ```
+
+   This is needed when the version number is new, because the release tool accepts only a report
+   that was measured with the same version; when code on the path of a frame changed; and when
+   what the library runs on changed. It is not needed for a change of the documentation or the
+   tests while the number stays.
+5. **Compare the new report with the previous one** of the same bundle, and decide whether to
+   release:
+
+   ```bash
+   # from ../python; a report folder is <bundle>_evaluation/benchmark/<date>
+   uv run python -m tools.compare_reports <earlier report folder> <new report folder>
+   ```
+
+   The tool prints what differs in the environment, and the accuracy and the speed of every
+   setting in the earlier and the new run, for both libraries. It does not judge them:
+
+   - The accuracy should be unchanged, unless the change was meant to alter it.
+   - Two runs on the same PC differ a little in speed by themselves. Before concluding from an
+     unexpected difference, run the benchmark again.
+   - The rows of the Python library help to tell causes apart. A change of the C++ source does
+     not touch the Python library, so a shift that shows in its rows too comes from what both
+     run on.
+   - After a change of the library's code, `tools.cpp.compare` (section 5.5) checks in addition
+     that every detection still equals the Python library's.
+
+   If the result is not acceptable, correct the code and start again at step 1. A new version
+   number stays the same through this, as long as nothing was delivered with it.
+6. **Commit.** A release packs only the files that git tracks, and records the commit.
+7. **Make the release** of each bundle (section 6.7 of the [Python README](../python/README.md)).
+8. **Try one release** (section 7); in the container when the build files, the tests or the list of
    what is needed (section 2) changed.
 
 ## 7. Try a release as a receiver would

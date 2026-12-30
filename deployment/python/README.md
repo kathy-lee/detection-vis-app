@@ -483,6 +483,21 @@ from disk, because a sensor also delivers frames independently of the processing
 time and `wait` is how long the processing waited for the frame. `--read-ahead N` sets how many
 frames are read ahead (default 2). With `0`, reading ahead is off and `wait` equals `read`.
 
+**Compare two reports.** After a change of the library or of the PC (a new driver, for example),
+this shows what moved between an earlier and a new benchmark of the same bundle:
+
+```bash
+uv run python -m tools.compare_reports EARLIER_REPORT_FOLDER NEW_REPORT_FOLDER
+```
+
+A report folder is `<bundle>_evaluation/benchmark/<date>`. The tool only reads the two
+`report.json` files. It prints the entries of the environment that differ, and for every setting
+both reports measured, the accuracy and the speed of the library in the earlier and the new run. It
+does not judge the differences: two runs on the same PC differ a little in speed by themselves, so
+run the benchmark again before concluding from an unexpected difference. If the two runs were made
+with other settings or other model files, the tool says that their numbers are not comparable. A
+value that an early report does not have is shown as `-`.
+
 **Repeat the benchmark of a release.** This checks an installation from section 2 on your own PC.
 It also needs the matching repository's tools, the CRUW recordings under `$DATASET_ROOTDIR/CRUW`
 and the ground truth generated during export. Continue in the shell and directory of section 2 and
