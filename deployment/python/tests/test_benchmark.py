@@ -313,6 +313,16 @@ def test_single_frame_report_is_unchanged():
     assert "emporal" not in md and "delay" not in md.lower()
 
 
+def test_report_names_the_bundle_before_the_training_run():
+    md = render_markdown(report_with([measured_row()], bundle_name="T_FFTRadNet_RADIal_run_in_graph"))
+    assert "Bundle `T_FFTRadNet_RADIal_run_in_graph`. Training run `run`, epoch 131. Benchmark run on" in md
+
+
+def test_report_from_before_the_bundle_name_was_recorded_still_renders():
+    md = render_markdown(report_with([measured_row()]))
+    assert "\nTraining run `run`, epoch 131." in md and "Bundle `" not in md
+
+
 def test_window_report_shows_setting_and_delay():
     summary = {"median": 40.0, "p95": 50.0, "p99": 55.0, "mean": 41.0, "max": 60.0}
     row = measured_row(delay_frames={"median": 11.5, "max": 15}, result_ms=summary, library_ms=summary)

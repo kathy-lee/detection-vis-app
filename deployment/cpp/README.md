@@ -698,13 +698,23 @@ tests are the program `build/tests/cpp_tests`, which `ctest` runs. They come in 
 Whether the whole library returns what the Python library returns, on all test frames and on the
 GPU, is checked by `tools.cpp.compare` (section 5.5).
 
-### 6.1 After a change of the library or of what it runs on
+### 6.1 After a change
 
-After a change of the source, all eight steps apply. After a change of what the library runs on,
-with the source untouched (a new driver branch, another TensorRT 11 or CUDA runtime, another PC),
-steps 1, 4, 5, 7 and 8 apply: the version number stays, and the earlier release is kept, because
-the source is the same. The notes of the new release then list how its speeds differ from those of
-the earlier one.
+Which of the eight steps below apply depends on what changed:
+
+| What changed | Steps | Version number and earlier release |
+|---|---|---|
+| The source of the library, this README included | all eight | Step 2 decides. |
+| What the library runs on, with the source untouched: a new driver branch, another TensorRT 11 or CUDA runtime, another PC | 1, 4, 5, 7, 8 | The number stays and the earlier release is kept, because the source is the same. The notes of the new release list how its speeds differ from those of the earlier one. |
+| A bundle, with the source untouched: its model files or `bundle.json` | 1, 4, 5, 7, 8, for that bundle only | As in the row above. |
+
+A changed bundle is made with the tools of the Python library first (section 6 of the
+[Python README](../python/README.md)). Before step 1, write the reference files of the `data`
+tests again, with `uv run python -m tools.cpp.reference <bundle>` in `../python`: they hold what
+the Python library computes on the bundle's model files. The engine files in
+`<bundle>/engine_cache` need no step of their own. They are not part of a release and a report
+does not name them: an engine that no longer fits its model file is built again when the setting
+is next loaded (section 5.1).
 
 1. **Run the tests** (above), all three groups.
 2. **Decide on the version number.** A change in what the library does gets a new number. So does
@@ -742,6 +752,8 @@ the earlier one.
    - The accuracy should be unchanged, unless the change was meant to alter it.
    - Two runs on the same PC differ a little in speed by themselves. Before concluding from an
      unexpected difference, run the benchmark again.
+   - When the two runs measured different model files, the tool names them. The differences then
+     include the effect of the other model, in accuracy and in speed.
    - The rows of the Python library help to tell causes apart. A change of the C++ source does
      not touch the Python library, so a shift that shows in its rows too comes from what both
      run on.

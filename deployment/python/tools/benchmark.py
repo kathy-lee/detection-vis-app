@@ -133,8 +133,11 @@ def render_markdown(report: dict) -> str:
                    f"allowed, in points: {drops}.")
     day, _, time_of_day = report["date"].partition("_")
     benchmarked = f"{day} at {time_of_day.replace('-', ':')}" if time_of_day else day
+    # Reports from before the bundle's folder name was recorded have no such entry.
+    named = f"Bundle `{report['bundle_name']}`. " if report.get("bundle_name") else ""
     lines = [f"# Benchmark: {b['network']} / {b['dataset']}", "",
-             f"Training run `{b['training_run']}`, epoch {b['epoch']}. Benchmark run on {benchmarked}.", "", limits, ""]
+             f"{named}Training run `{b['training_run']}`, epoch {b['epoch']}. Benchmark run on {benchmarked}.", "",
+             limits, ""]
     if temporal:
         lines += [temporal_line(temporal, report.get("window_store")), ""]
     lines += ["Environment: " + ", ".join(f"{k} {v}" for k, v in report["environment"].items()), ""]
@@ -485,7 +488,10 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out = Path(args.out) if args.out else benchmark_dir(bundle.folder) / stamp
     out.mkdir(parents=True, exist_ok=True)
-    report = {"bundle": report_bundle(bundle), "reference": reference, "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
+    # The folder name tells apart bundles made from one training run; it stays outside the bundle
+    # record, which describes content and is the same wherever the folder lies.
+    report = {"bundle": report_bundle(bundle), "bundle_name": bundle.folder.name, "reference": reference,
+              "max_drop": max_drop, "rate_hz": rate_hz, "limit": args.limit,
               "environment": environment(), "read_ahead": args.read_ahead, "temporal": temporal,
               "window_store": args.window_store if temporal else None, "date": stamp, "rows": rows}
     (out / "report.json").write_text(json.dumps(report, indent=2))

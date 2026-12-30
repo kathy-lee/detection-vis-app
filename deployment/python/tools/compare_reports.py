@@ -10,13 +10,15 @@ each with its own.
 
 The tool reads the two files and runs nothing. It does not judge the differences: two runs on the
 same PC differ a little by themselves, so an unexpected difference in speed calls for a second
-run. If the two runs were made with other settings or other model files, the tool says so, as
-their numbers are then not comparable."""
+run. Two things are said before the tables, when they apply: that the two runs were made with
+other settings (--limit, the sensor rate and so on), as their numbers are then not comparable; and
+that they measured different bundles, by the bundle's record and the checksums of its model files,
+as the differences then include the effect of the other model."""
 import argparse
 import json
 from pathlib import Path
 
-RUN_SETTINGS = ("bundle", "rate_hz", "limit", "read_ahead", "temporal", "window_store", "max_drop")
+RUN_SETTINGS = ("rate_hz", "limit", "read_ahead", "window_store", "max_drop")
 NOT_RECORDED = "(not recorded)"
 MISSING = "-"
 
@@ -37,13 +39,32 @@ def environment_changes(old: dict, new: dict) -> list[str]:
 
 
 def run_differences(old: dict, new: dict) -> list[str]:
-    """The settings of the two runs that differ; with any of them the numbers are not comparable."""
-    lines = []
-    for key in RUN_SETTINGS:
-        if old.get(key) == new.get(key):
-            continue
-        lines.append("bundle: the model files or the bundle's settings differ" if key == "bundle"
-                     else f"{key}: {old.get(key)} → {new.get(key)}")
+    """The settings of the two runs that differ; with any of them the numbers are not comparable.
+    An entry a report does not have counts as empty: early reports lack the later entries."""
+    return [f"{key}: {old.get(key)} → {new.get(key)}" for key in RUN_SETTINGS if old.get(key) != new.get(key)]
+
+
+def _bundle_record(report: dict) -> dict:
+    record = dict(report.get("bundle", {}))
+    # The first benchmarks of window models wrote the window setting only beside the record.
+    record.setdefault("temporal", report.get("temporal"))
+    return record
+
+
+def bundle_differences(old: dict, new: dict) -> list[str]:
+    """What differs between the bundles the two runs measured: the entries of the bundle's record,
+    then its model files by their checksums. An entry a report does not have counts as empty."""
+    before, after = _bundle_record(old), _bundle_record(new)
+    lines = [f"{key}: {before.get(key)} → {after.get(key)}" for key in dict.fromkeys([*before, *after])
+             if key != "files" and before.get(key) != after.get(key)]
+    files_before, files_after = before.get("files", {}), after.get("files", {})
+    for name in dict.fromkeys([*files_before, *files_after]):
+        if name not in files_after:
+            lines.append(f"{name}: only in the old report")
+        elif name not in files_before:
+            lines.append(f"{name}: only in the new report")
+        elif files_before[name] != files_after[name]:
+            lines.append(f"{name}: other content")
     return lines
 
 
@@ -95,13 +116,24 @@ def _table(header: list[str], lines: list[str]) -> list[str]:
     return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *lines]
 
 
+def _named(report: dict) -> str:
+    """The report's date, and the bundle's folder name where the report records it."""
+    name = report.get("bundle_name")
+    return f"{report.get('date')}, bundle {name}" if name else str(report.get("date"))
+
+
 def render(old: dict, new: dict) -> str:
-    lines = [f"old: {old.get('date')}", f"new: {new.get('date')}", ""]
+    lines = ["==== Comparison of two benchmark reports ====", "", f"old: {_named(old)}", f"new: {_named(new)}", ""]
 
     differing = run_differences(old, new)
     if differing:
         lines += ["The two runs differ in their settings, so their numbers are not comparable:",
                   *(f"  {line}" for line in differing), ""]
+
+    other_bundle = bundle_differences(old, new)
+    if other_bundle:
+        lines += ["The two runs measured different bundles; the differences below include their effect:",
+                  *(f"  {line}" for line in other_bundle), ""]
 
     changes = environment_changes(old, new)
     lines += ["Environment:", *(f"  {line}" for line in changes), ""] if changes else ["Environment: unchanged", ""]

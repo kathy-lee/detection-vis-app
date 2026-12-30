@@ -491,12 +491,15 @@ uv run python -m tools.compare_reports EARLIER_REPORT_FOLDER NEW_REPORT_FOLDER
 ```
 
 A report folder is `<bundle>_evaluation/benchmark/<date>`. The tool only reads the two
-`report.json` files. It prints the entries of the environment that differ, and for every setting
+`report.json` files. It prints each report's date and, where the report records it, the folder name
+of its bundle (reports made before 30 December 2026 do not). It prints the entries of the environment that differ, and for every setting
 both reports measured, the accuracy and the speed of the library in the earlier and the new run. It
 does not judge the differences: two runs on the same PC differ a little in speed by themselves, so
 run the benchmark again before concluding from an unexpected difference. If the two runs were made
-with other settings or other model files, the tool says that their numbers are not comparable. A
-value that an early report does not have is shown as `-`.
+with other settings, such as `--limit`, the tool says that their numbers are not comparable. If
+they measured different bundles, it names the model files whose content differs; the differences
+in the numbers then include the effect of the other model. A value that an early report does not
+have is shown as `-`.
 
 **Repeat the benchmark of a release.** This checks an installation from section 2 on your own PC.
 It also needs the matching repository's tools, the CRUW recordings under `$DATASET_ROOTDIR/CRUW`

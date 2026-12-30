@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from tools.compare_reports import (accuracy_cell, environment_changes, load_report, main, matched_rows, render,
-                                   run_differences, speed_cell)
+from tools.compare_reports import (accuracy_cell, bundle_differences, environment_changes, load_report, main,
+                                   matched_rows, render, run_differences, speed_cell)
 
 
 def row(library="python", precision="fp32", ap=90.0, median=10.0, p99=11.0, load=1.0, version="0.2.2",
@@ -45,9 +45,59 @@ def test_changed_run_setting_is_named_with_both_values():
     assert run_differences(report([]), report([], limit=100)) == ["limit: None → 100"]
 
 
-def test_other_model_files_are_named_as_a_difference_of_the_bundle():
-    new = report([], bundle={"files": {"model.onnx": {"sha256": "b"}}})
-    assert run_differences(report([]), new) == ["bundle: the model files or the bundle's settings differ"]
+def bundle(**fields):
+    return {"network": "T_FFTRadNet", "training_run": "run_a", "epoch": 131,
+            "files": {"model.onnx": {"sha256": "a"}, "model_fp16.onnx": {"sha256": "b"}}} | fields
+
+
+def test_same_bundle_gives_no_lines():
+    assert bundle_differences(report([], bundle=bundle()), report([], bundle=bundle())) == []
+
+
+def test_entry_an_early_report_lacks_and_a_later_one_has_empty_is_no_difference():
+    """Reports from before the window models have no "temporal" entry; later ones have it as null."""
+    old, new = report([], bundle=bundle()), report([], bundle=bundle(temporal=None))
+    assert bundle_differences(old, new) == []
+    del old["temporal"], old["window_store"]
+    assert run_differences(old, new) == []
+
+
+def test_window_setting_an_early_report_keeps_beside_the_bundle_is_no_difference():
+    """The first benchmarks of window models wrote "temporal" only beside the bundle's record."""
+    window = {"window": 16, "stride": 1}
+    old = report([], bundle=bundle(), temporal=window)
+    new = report([], bundle=bundle(temporal=window), temporal=window)
+    assert bundle_differences(old, new) == []
+
+
+def test_model_file_with_other_content_is_named():
+    new = report([], bundle=bundle(files={"model.onnx": {"sha256": "a"}, "model_fp16.onnx": {"sha256": "c"}}))
+    assert bundle_differences(report([], bundle=bundle()), new) == ["model_fp16.onnx: other content"]
+
+
+def test_model_file_in_only_one_report_is_named():
+    new = report([], bundle=bundle(files={"model.onnx": {"sha256": "a"}}))
+    assert bundle_differences(report([], bundle=bundle()), new) == ["model_fp16.onnx: only in the old report"]
+    assert bundle_differences(new, report([], bundle=bundle())) == ["model_fp16.onnx: only in the new report"]
+
+
+def test_changed_entry_of_the_bundle_is_named_with_both_values():
+    new = report([], bundle=bundle(training_run="run_b", temporal={"window": 16}))
+    assert bundle_differences(report([], bundle=bundle()), new) == ["training_run: run_a → run_b",
+                                                                    "temporal: None → {'window': 16}"]
+
+
+def test_other_bundle_is_no_difference_of_the_run_settings():
+    new = report([], bundle=bundle(training_run="run_b"))
+    assert run_differences(report([], bundle=bundle()), new) == []
+
+
+def test_text_says_that_the_differences_include_the_effect_of_another_bundle():
+    new = report([], bundle=bundle(files={"model.onnx": {"sha256": "z"}, "model_fp16.onnx": {"sha256": "b"}}))
+    text = render(report([], bundle=bundle()), new)
+    assert "The two runs measured different bundles; the differences below include their effect:" in text
+    assert "  model.onnx: other content" in text
+    assert "not comparable" not in text
 
 
 def test_equal_accuracy_is_shown_once():
@@ -105,6 +155,20 @@ def test_text_names_dates_environment_and_one_line_per_setting():
     assert "| cpp 0.1.0 | tensorrt | fp32 | 90.00 | PASS |" in text
     assert ("| cpp 0.1.0 | tensorrt | fp32 | 10.00 → 9.00 (-10.0 %) | 11.00 → 11.00 (+0.0 %) | "
             "1.00 → 1.20 (+20.0 %) | 0.0 → 0.0 |") in text
+
+
+def test_text_begins_with_a_line_that_says_what_follows():
+    assert render(report([]), report([])).splitlines()[:2] == ["==== Comparison of two benchmark reports ====", ""]
+
+
+def test_text_names_the_bundle_of_a_report_that_records_it():
+    text = render(report([]), report([], date="2026-12-29_10-00-00", bundle_name="T_RODNet_CRUW_run_stream"))
+    assert "old: 2026-12-21_22-27-30\n" in text
+    assert "new: 2026-12-29_10-00-00, bundle T_RODNet_CRUW_run_stream\n" in text
+
+
+def test_bundle_name_is_not_a_run_setting():
+    assert run_differences(report([]), report([], bundle_name="T_RODNet_CRUW_run_stream")) == []
 
 
 def test_text_says_when_nothing_changed_in_the_environment():
